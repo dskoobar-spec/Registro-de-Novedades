@@ -10,15 +10,18 @@ import {
   Check,
   FileSpreadsheet,
   RefreshCw,
-  Copy,
   ExternalLink,
   AlertCircle,
   CheckCircle2,
+  LogOut,
+  KeyRound,
+  Copy,
+  UploadCloud,
 } from 'lucide-react';
 import type { OperatorProfile, SheetsSyncConfig, SiteContentConfig } from '../types/iss.ts';
-import { DEFAULT_APPS_SCRIPT_URL, DEFAULT_SITE_CONTENT } from '../data/seed.ts';
-import { APPS_SCRIPT_BRIDGE_CODE } from '../utils/appsScriptTemplate.ts';
-import { isValidAppsScriptUrl } from '../utils/sheetsSync.ts';
+import { DEFAULT_SITE_CONTENT } from '../data/seed.ts';
+import { buildSpreadsheetWebUrl, extractSpreadsheetId } from '../utils/sheetsSync.ts';
+import { normalizeOperatorUsername } from '../utils/operatorCrypto.ts';
 import { Modal } from './Modal.tsx';
 
 export type AdminStudioTab = 'textos' | 'fotos' | 'usuarios' | 'sheets';
@@ -30,16 +33,34 @@ interface AdminStudioModalProps {
   operators: OperatorProfile[];
   sheetsConfig: SheetsSyncConfig;
   isSyncingSheets: boolean;
+  pendingSheetsCount: number;
+  googleUserEmail?: string | null;
+  googleUserName?: string | null;
   onClose: () => void;
   onSaveSiteContent: (content: SiteContentConfig) => void;
-  onSaveOperators: (operators: OperatorProfile[]) => void;
+  onCreateOperator: (input: {
+    nombre: string;
+    area: string;
+    username: string;
+    passcode: string;
+    correo: string;
+  }) => Promise<void>;
+  onToggleOperator: (op: OperatorProfile) => Promise<void>;
+  onResetOperatorPasscode: (op: OperatorProfile, newPasscode: string) => Promise<void>;
+  onDeleteOperator: (op: OperatorProfile) => Promise<void>;
   onSaveSheetsConfig: (config: SheetsSyncConfig) => void;
-  onSyncSheetsNow: (overrideUrl?: string) => Promise<void>;
+  onSyncSheetsNow: (override?: {
+    spreadsheetUrl?: string;
+    vesselsSheetName?: string;
+    requirementsSheetName?: string;
+  }) => Promise<void>;
+  onPushPendingToSheets: () => void;
+  onGoogleSignOut: () => Promise<void>;
 }
 
 function compressImageToDataUrl(
   file: File,
-  maxDim = 1400,
+  maxDim = 1100,
   preserveAlpha = false
 ): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -61,11 +82,14 @@ function compressImageToDataUrl(
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(
-          preserveAlpha
-            ? canvas.toDataURL('image/png')
-            : canvas.toDataURL('image/jpeg', 0.84)
-        );
+        const result = preserveAlpha
+          ? canvas.toDataURL('image/png')
+          : canvas.toDataURL('image/jpeg', 0.8);
+        if (result.length > 340000) {
+          resolve(canvas.toDataURL('image/jpeg', 0.65));
+        } else {
+          resolve(result);
+        }
       };
       img.src = String(reader.result);
     };
@@ -80,39 +104,67 @@ export function AdminStudioModal({
   operators,
   sheetsConfig,
   isSyncingSheets,
+  pendingSheetsCount,
+  googleUserEmail,
+  googleUserName,
   onClose,
   onSaveSiteContent,
-  onSaveOperators,
+  onCreateOperator,
+  onToggleOperator,
+  onResetOperatorPasscode,
+  onDeleteOperator,
   onSaveSheetsConfig,
   onSyncSheetsNow,
+  onPushPendingToSheets,
+  onGoogleSignOut,
 }: AdminStudioModalProps) {
   const [tab, setTab] = useState<AdminStudioTab>(initialTab);
   const [draft, setDraft] = useState<SiteContentConfig>(siteContent);
-  const [scriptUrlDraft, setScriptUrlDraft] = useState(sheetsConfig.scriptUrl);
+  const [spreadsheetUrlDraft, setSpreadsheetUrlDraft] = useState(sheetsConfig.spreadsheetUrl);
+  const [vesselsSheetDraft, setVesselsSheetDraft] = useState(sheetsConfig.vesselsSheetName);
+  const [reqSheetDraft, setReqSheetDraft] = useState(sheetsConfig.requirementsSheetName);
   const [autoSyncDraft, setAutoSyncDraft] = useState(sheetsConfig.autoSync);
   const [savedToast, setSavedToast] = useState(false);
-  const [copiedBridge, setCopiedBridge] = useState(false);
-  const [showBridgeCode, setShowBridgeCode] = useState(false);
   const [photoError, setPhotoError] = useState('');
 
-  // New operator form
+  // New operator form (username + passcode assigned by Admin)
   const [opNombre, setOpNombre] = useState('');
   const [opArea, setOpArea] = useState('');
+  const [opUsername, setOpUsername] = useState('');
+  const [opPasscode, setOpPasscode] = useState('');
   const [opCorreo, setOpCorreo] = useState('');
+  const [opBusy, setOpBusy] = useState(false);
   const [opError, setOpError] = useState('');
+  const [createdCreds, setCreatedCreds] = useState<{
+    nombre: string;
+    username: string;
+    passcode: string;
+  } | null>(null);
+  const [copiedCreds, setCopiedCreds] = useState(false);
+  const [resetTargetId, setResetTargetId] = useState<string | null>(null);
+  const [resetPasscode, setResetPasscode] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setTab(initialTab);
     setDraft(siteContent);
-    setScriptUrlDraft(sheetsConfig.scriptUrl);
+    setSpreadsheetUrlDraft(sheetsConfig.spreadsheetUrl);
+    setVesselsSheetDraft(sheetsConfig.vesselsSheetName);
+    setReqSheetDraft(sheetsConfig.requirementsSheetName);
     setAutoSyncDraft(sheetsConfig.autoSync);
     setSavedToast(false);
-    setCopiedBridge(false);
     setPhotoError('');
     setOpError('');
+    setCreatedCreds(null);
+    setResetTargetId(null);
+    setResetPasscode('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialTab]);
+
+  useEffect(() => {
+    setVesselsSheetDraft(sheetsConfig.vesselsSheetName);
+    setReqSheetDraft(sheetsConfig.requirementsSheetName);
+  }, [sheetsConfig.vesselsSheetName, sheetsConfig.requirementsSheetName]);
 
   const updateField = <K extends keyof SiteContentConfig>(key: K, value: SiteContentConfig[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -153,60 +205,112 @@ export function AdminStudioModal({
     onSaveSiteContent(next);
   };
 
-  const handleAddOperator = (e: React.FormEvent) => {
+  const handleAddOperator = async (e: React.FormEvent) => {
     e.preventDefault();
     setOpError('');
-    if (!opNombre.trim() || !opArea.trim()) {
-      setOpError('Indica el nombre completo y el área operativa del usuario.');
+    const finalUsername = normalizeOperatorUsername(opUsername || opNombre);
+    if (!opNombre.trim() || !opArea.trim() || !finalUsername || opPasscode.trim().length < 4) {
+      setOpError(
+        'Completa nombre, puerto/área, usuario (mín. 3 letras) y clave de acceso (mín. 4 caracteres).'
+      );
       return;
     }
-    const newOp: OperatorProfile = {
-      id: `USR-${Date.now().toString().slice(-4)}`,
-      nombre: opNombre.trim(),
-      area: opArea.trim(),
-      correo: opCorreo.trim() || 'operaciones@iss-marine.mx',
-      activo: true,
-    };
-    onSaveOperators([...operators, newOp]);
-    setOpNombre('');
-    setOpArea('');
-    setOpCorreo('');
-  };
-
-  const handleToggleOperator = (id: string) => {
-    onSaveOperators(
-      operators.map((op) => (op.id === id ? { ...op, activo: !op.activo } : op))
-    );
-  };
-
-  const handleDeleteOperator = (id: string) => {
-    if (operators.length <= 1) {
-      setOpError('Debe permanecer al menos un usuario operativo en el directorio.');
+    if (operators.some((o) => o.username.toLowerCase() === finalUsername.toLowerCase())) {
+      setOpError(`El usuario "${finalUsername}" ya existe. Elige un identificador distinto.`);
       return;
     }
-    onSaveOperators(operators.filter((op) => op.id !== id));
+
+    setOpBusy(true);
+    try {
+      await onCreateOperator({
+        nombre: opNombre.trim(),
+        area: opArea.trim(),
+        username: finalUsername,
+        passcode: opPasscode.trim(),
+        correo: opCorreo.trim(),
+      });
+      setCreatedCreds({
+        nombre: opNombre.trim(),
+        username: finalUsername,
+        passcode: opPasscode.trim(),
+      });
+      setCopiedCreds(false);
+      setOpNombre('');
+      setOpArea('');
+      setOpUsername('');
+      setOpPasscode('');
+      setOpCorreo('');
+    } catch (err) {
+      setOpError(err instanceof Error ? err.message : 'No se pudo crear el usuario operativo.');
+    } finally {
+      setOpBusy(false);
+    }
   };
+
+  const handleToggleOperator = async (op: OperatorProfile) => {
+    setOpError('');
+    setOpBusy(true);
+    try {
+      await onToggleOperator(op);
+    } catch (err) {
+      setOpError(err instanceof Error ? err.message : 'Error al cambiar estatus del usuario.');
+    } finally {
+      setOpBusy(false);
+    }
+  };
+
+  const handleResetPasscodeSubmit = async (op: OperatorProfile) => {
+    if (resetPasscode.trim().length < 4) {
+      setOpError('La nueva clave debe tener al menos 4 caracteres.');
+      return;
+    }
+    setOpError('');
+    setOpBusy(true);
+    try {
+      await onResetOperatorPasscode(op, resetPasscode.trim());
+      setCreatedCreds({
+        nombre: op.nombre,
+        username: op.username,
+        passcode: resetPasscode.trim(),
+      });
+      setCopiedCreds(false);
+      setResetTargetId(null);
+      setResetPasscode('');
+    } catch (err) {
+      setOpError(err instanceof Error ? err.message : 'No se pudo actualizar la clave.');
+    } finally {
+      setOpBusy(false);
+    }
+  };
+
+  const handleDeleteOperator = async (op: OperatorProfile) => {
+    setOpError('');
+    setOpBusy(true);
+    try {
+      await onDeleteOperator(op);
+    } catch (err) {
+      setOpError(err instanceof Error ? err.message : 'No se pudo eliminar el usuario.');
+    } finally {
+      setOpBusy(false);
+    }
+  };
+
+  const parsedSpreadsheetId = extractSpreadsheetId(spreadsheetUrlDraft);
 
   const handleSaveSheets = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanedUrl = scriptUrlDraft.trim();
+    const cleanedUrl = spreadsheetUrlDraft.trim();
+    const id = extractSpreadsheetId(cleanedUrl) || '';
     onSaveSheetsConfig({
       ...sheetsConfig,
-      scriptUrl: cleanedUrl,
+      spreadsheetUrl: cleanedUrl,
+      spreadsheetId: id,
+      vesselsSheetName: vesselsSheetDraft,
+      requirementsSheetName: reqSheetDraft,
       autoSync: autoSyncDraft,
     });
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 2200);
-  };
-
-  const handleCopyBridgeCode = async () => {
-    try {
-      await navigator.clipboard.writeText(APPS_SCRIPT_BRIDGE_CODE);
-      setCopiedBridge(true);
-      setTimeout(() => setCopiedBridge(false), 2600);
-    } catch {
-      setShowBridgeCode(true);
-    }
   };
 
   const photoSlots: Array<{
@@ -228,7 +332,7 @@ export function AdminStudioModal({
     },
   ];
 
-  const urlValid = isValidAppsScriptUrl(scriptUrlDraft);
+  const urlValid = Boolean(parsedSpreadsheetId);
 
   return (
     <Modal
@@ -493,11 +597,11 @@ export function AdminStudioModal({
           </div>
         )}
 
-        {/* TAB 3: OPERATORS DIRECTORY */}
+        {/* TAB 3: OPERATORS DIRECTORY (ADMIN-ASSIGNED CREDENTIALS — NO GOOGLE NEEDED) */}
         {tab === 'usuarios' && (
           <div className="space-y-5">
             <p className="text-[13.5px] text-[#6e6e73]">
-              Los usuarios activos pueden acceder a la vista <strong>Usuario Operativo</strong> para llenar bitácoras de escalas, pegar correos y registrar recorridos.
+              Crea usuarios y claves para tu equipo operativo. Ellos ingresarán solo con estos datos — sin conectar cuentas de Google ni abrir Sheets — y verán cualquier cambio en tiempo real.
             </p>
 
             {opError && (
@@ -506,62 +610,138 @@ export function AdminStudioModal({
               </p>
             )}
 
-            <div className="divide-y divide-[#e8e8ed] rounded-2xl border border-[#e8e8ed]">
-              {operators.map((op) => (
-                <div
-                  key={op.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5"
-                >
-                  <div>
-                    <p className="font-display text-[14.5px] font-semibold text-[#1d1d1f]">
-                      {op.nombre}{' '}
-                      <span
-                        className={`ml-1.5 text-[12px] font-medium ${
-                          op.activo ? 'text-[#15803d]' : 'text-[#86868b]'
-                        }`}
-                      >
-                        · {op.activo ? 'Activo' : 'Desactivado'}
-                      </span>
-                    </p>
-                    <p className="text-[12.5px] text-[#6e6e73]">
-                      {op.area} · {op.correo}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-3 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleOperator(op.id)}
-                      className="rounded-full border border-[#d2d2d7] px-3 py-1 text-[12px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]"
-                    >
-                      {op.activo ? 'Desactivar' : 'Activar'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteOperator(op.id)}
-                      aria-label={`Eliminar ${op.nombre}`}
-                      className="text-[#86868b] hover:text-[#dc2626]"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
+            {createdCreds && (
+              <div className="rounded-2xl border border-[#bbf7d0] bg-[#f0fdf4] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-[13px] text-[#166534]">
+                  <p className="font-semibold">
+                    Acceso listo para {createdCreds.nombre}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[12.5px]">
+                    Usuario: <strong>{createdCreds.username}</strong> · Clave:{' '}
+                    <strong>{createdCreds.passcode}</strong>
+                  </p>
                 </div>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const text = `Acceso ISS Marine\nUsuario: ${createdCreds.username}\nClave: ${createdCreds.passcode}`;
+                    try {
+                      await navigator.clipboard.writeText(text);
+                      setCopiedCreds(true);
+                      setTimeout(() => setCopiedCreds(false), 2400);
+                    } catch {
+                      // Ignore clipboard restrictions
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#15803d] px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:bg-[#166534] shrink-0"
+                >
+                  {copiedCreds ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedCreds ? 'Copiado' : 'Copiar acceso'}
+                </button>
+              </div>
+            )}
+
+            {operators.length > 0 ? (
+              <div className="divide-y divide-[#e8e8ed] rounded-2xl border border-[#e8e8ed]">
+                {operators.map((op) => (
+                  <div key={op.id} className="px-4 py-3.5 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <p className="font-display text-[14.5px] font-semibold text-[#1d1d1f]">
+                          {op.nombre}{' '}
+                          <span
+                            className={`ml-1.5 text-[12px] font-medium ${
+                              op.activo ? 'text-[#15803d]' : 'text-[#86868b]'
+                            }`}
+                          >
+                            · {op.activo ? 'Activo' : 'Desactivado'}
+                          </span>
+                        </p>
+                        <p className="text-[12.5px] text-[#6e6e73]">
+                          Usuario: <strong className="font-mono text-[#1d1d1f]">{op.username || '—'}</strong> · {op.area}
+                          {op.correo ? ` · ${op.correo}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={opBusy}
+                          onClick={() => {
+                            setResetTargetId(resetTargetId === op.id ? null : op.id);
+                            setResetPasscode('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#d2d2d7] px-3 py-1 text-[12px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7] disabled:opacity-50"
+                        >
+                          <KeyRound className="h-3 w-3" /> Nueva clave
+                        </button>
+                        <button
+                          type="button"
+                          disabled={opBusy}
+                          onClick={() => void handleToggleOperator(op)}
+                          className="rounded-full border border-[#d2d2d7] px-3 py-1 text-[12px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7] disabled:opacity-50"
+                        >
+                          {op.activo ? 'Desactivar' : 'Activar'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={opBusy}
+                          onClick={() => void handleDeleteOperator(op)}
+                          aria-label={`Eliminar ${op.nombre}`}
+                          className="text-[#86868b] hover:text-[#dc2626] disabled:opacity-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {resetTargetId === op.id && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={resetPasscode}
+                          onChange={(e) => setResetPasscode(e.target.value)}
+                          placeholder="Nueva clave (mín. 4 caracteres)"
+                          className="flex-1 min-w-[200px] rounded-xl border border-[#d2d2d7] bg-white px-3 py-1.5 text-[12.5px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={opBusy}
+                          onClick={() => void handleResetPasscodeSubmit(op)}
+                          className="rounded-full bg-[#0071e3] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#0077ed] disabled:opacity-50"
+                        >
+                          Guardar clave
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] px-4 py-6 text-center text-[13px] text-[#6e6e73]">
+                Aún no has creado usuarios operativos. Crea el primero abajo para compartirle su usuario y clave.
+              </div>
+            )}
 
             <form
-              onSubmit={handleAddOperator}
+              onSubmit={(e) => void handleAddOperator(e)}
               className="rounded-2xl bg-[#f5f5f7] border border-[#e8e8ed] p-4 space-y-3"
             >
               <p className="text-[13px] font-semibold text-[#1d1d1f] inline-flex items-center gap-1.5">
-                <UserPlus className="h-4 w-4 text-[#0071e3]" /> Agregar nuevo usuario operativo
+                <UserPlus className="h-4 w-4 text-[#0071e3]" /> Crear nuevo usuario operativo
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
                   type="text"
                   required
                   value={opNombre}
-                  onChange={(e) => setOpNombre(e.target.value)}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setOpNombre(nextName);
+                    if (!opUsername) {
+                      setOpUsername(normalizeOperatorUsername(nextName));
+                    }
+                  }}
                   placeholder="Nombre completo *"
                   className="rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px]"
                 />
@@ -570,42 +750,80 @@ export function AdminStudioModal({
                   required
                   value={opArea}
                   onChange={(e) => setOpArea(e.target.value)}
-                  placeholder="Puerto o área *"
+                  placeholder="Puerto o área (ej. Coatzacoalcos) *"
                   className="rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px]"
+                />
+                <input
+                  type="text"
+                  required
+                  value={opUsername}
+                  onChange={(e) => setOpUsername(normalizeOperatorUsername(e.target.value))}
+                  placeholder="Usuario de acceso (ej. carlos.vera) *"
+                  className="rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 font-mono text-[13px]"
+                />
+                <input
+                  type="text"
+                  required
+                  value={opPasscode}
+                  onChange={(e) => setOpPasscode(e.target.value)}
+                  placeholder="Clave de acceso (mín. 4 caracteres) *"
+                  className="rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 font-mono text-[13px]"
                 />
                 <input
                   type="email"
                   value={opCorreo}
                   onChange={(e) => setOpCorreo(e.target.value)}
-                  placeholder="Correo operativo"
-                  className="rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px]"
+                  placeholder="Correo interno (opcional, solo visible para Admin)"
+                  className="sm:col-span-2 rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px]"
                 />
               </div>
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="rounded-full bg-[#0071e3] px-4 py-1.5 text-[13px] font-medium text-white hover:bg-[#0077ed]"
+                  disabled={opBusy}
+                  className="rounded-full bg-[#0071e3] px-4 py-1.5 text-[13px] font-medium text-white hover:bg-[#0077ed] disabled:opacity-50"
                 >
-                  Agregar usuario
+                  {opBusy ? 'Creando usuario…' : 'Crear usuario operativo'}
                 </button>
               </div>
             </form>
           </div>
         )}
 
-        {/* TAB 4: BIDIRECTIONAL GOOGLE SHEETS SYNC */}
+        {/* TAB 4: DIRECT GOOGLE SHEETS SYNC (ADMIN ONLY — AUTO-BROADCASTS TO OPERATORS) */}
         {tab === 'sheets' && (
           <div className="space-y-5">
+            {/* Connected Google Account Bar */}
+            <div className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11.5px] font-medium text-[#6e6e73]">
+                  Cuenta de Administrador conectada a Google
+                </p>
+                <p className="text-[13.5px] font-semibold text-[#1d1d1f] truncate">
+                  {googleUserName || googleUserEmail || 'Sesión activa de Google'}
+                  {googleUserName && googleUserEmail ? (
+                    <span className="ml-1.5 font-normal text-[#6e6e73]">({googleUserEmail})</span>
+                  ) : null}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void onGoogleSignOut()}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#d2d2d7] bg-white px-3.5 py-1.5 text-[12px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Cerrar sesión
+              </button>
+            </div>
+
             {/* Sync Status Banner */}
             <div
               className={`rounded-2xl border p-4 flex items-start gap-3 ${
                 sheetsConfig.lastSyncStatus === 'synced'
                   ? 'border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]'
-                  : sheetsConfig.lastSyncStatus === 'needs_bridge'
-                    ? 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]'
-                    : sheetsConfig.lastSyncStatus === 'error'
-                      ? 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
-                      : 'border-[#e8e8ed] bg-[#f5f5f7] text-[#1d1d1f]'
+                  : sheetsConfig.lastSyncStatus === 'error' || sheetsConfig.lastSyncStatus === 'unauthorized'
+                    ? 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
+                    : 'border-[#e8e8ed] bg-[#f5f5f7] text-[#1d1d1f]'
               }`}
             >
               {sheetsConfig.lastSyncStatus === 'synced' ? (
@@ -616,16 +834,14 @@ export function AdminStudioModal({
               <div className="text-[13px] leading-relaxed min-w-0">
                 <p className="font-semibold">
                   {sheetsConfig.lastSyncStatus === 'synced'
-                    ? 'Enlace bidireccional activo con Google Sheets'
-                    : sheetsConfig.lastSyncStatus === 'needs_bridge'
-                      ? 'Apps Script conectado — falta agregar el puente JSON (ApiBridgeISS.gs)'
-                      : sheetsConfig.lastSyncStatus === 'error'
-                        ? 'Error de comunicación con Google Sheets'
-                        : 'Enlace configurado con tu Google Apps Script'}
+                    ? `Conectado directamente a «${sheetsConfig.spreadsheetTitle || 'Google Sheets'}»`
+                    : sheetsConfig.lastSyncStatus === 'error' || sheetsConfig.lastSyncStatus === 'unauthorized'
+                      ? 'No se pudo leer tu hoja de Google Sheets'
+                      : 'Enlace exclusivo del Administrador con Google Sheets'}
                 </p>
                 <p className="mt-0.5 opacity-90">
                   {sheetsConfig.lastSyncMessage ||
-                    'Haz clic en "Sincronizar ahora" para leer Control Marítimo y Registro General desde tu hoja.'}
+                    'Al sincronizar aquí, todos tus usuarios operativos reciben los datos en tiempo real sin necesidad de conectar Google.'}
                 </p>
                 {sheetsConfig.lastSyncAt && (
                   <p className="mt-1 font-mono-num text-[11.5px] opacity-75">
@@ -635,20 +851,66 @@ export function AdminStudioModal({
               </div>
             </div>
 
-            {/* Apps Script URL Form */}
+            {/* Direct Google Sheets URL Form */}
             <form onSubmit={handleSaveSheets} className="space-y-4">
               <label className="block">
                 <span className="text-[12px] font-medium text-[#6e6e73]">
-                  URL de implementación web de Google Apps Script (/exec)
+                  Enlace normal de tu hoja de Google Sheets (o ID del documento)
                 </span>
                 <input
-                  type="url"
-                  value={scriptUrlDraft}
-                  onChange={(e) => setScriptUrlDraft(e.target.value)}
-                  placeholder="https://script.google.com/macros/s/.../exec"
+                  type="text"
+                  value={spreadsheetUrlDraft}
+                  onChange={(e) => setSpreadsheetUrlDraft(e.target.value)}
+                  placeholder="https://docs.google.com/spreadsheets/d/1AbC.../edit"
                   className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 font-mono text-[12.5px] text-[#1d1d1f]"
                 />
+                {spreadsheetUrlDraft.trim() && !urlValid && (
+                  <span className="mt-1 block text-[12px] text-[#dc2626]">
+                    Usa el enlace de Google Sheets (docs.google.com/spreadsheets/d/...), no un enlace de Apps Script.
+                  </span>
+                )}
               </label>
+
+              {/* Dynamic Sheet Tab Pickers once connected */}
+              {sheetsConfig.availableSheets.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <label className="block">
+                    <span className="text-[12px] font-medium text-[#6e6e73]">
+                      Pestaña de Buques / Operaciones
+                    </span>
+                    <select
+                      value={vesselsSheetDraft}
+                      onChange={(e) => setVesselsSheetDraft(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] text-[#1d1d1f]"
+                    >
+                      <option value="">— Seleccionar pestaña —</option>
+                      {sheetsConfig.availableSheets.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="text-[12px] font-medium text-[#6e6e73]">
+                      Pestaña de Requerimientos / Correos
+                    </span>
+                    <select
+                      value={reqSheetDraft}
+                      onChange={(e) => setReqSheetDraft(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] text-[#1d1d1f]"
+                    >
+                      <option value="">— Seleccionar pestaña —</option>
+                      {sheetsConfig.availableSheets.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
 
               <label className="flex items-center gap-2.5 text-[13px] text-[#1d1d1f] cursor-pointer">
                 <input
@@ -657,7 +919,7 @@ export function AdminStudioModal({
                   onChange={(e) => setAutoSyncDraft(e.target.checked)}
                   className="h-4 w-4 rounded accent-[#0071e3]"
                 />
-                Sincronizar automáticamente en ambos sentidos (leer al abrir y guardar cada registro en Sheets)
+                Importar automáticamente desde Google Sheets cuando el Administrador inicia sesión
               </label>
 
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -673,115 +935,73 @@ export function AdminStudioModal({
                     type="button"
                     disabled={!urlValid || isSyncingSheets}
                     onClick={() => {
-                      const cleaned = scriptUrlDraft.trim();
+                      const cleaned = spreadsheetUrlDraft.trim();
+                      const id = extractSpreadsheetId(cleaned) || '';
                       onSaveSheetsConfig({
                         ...sheetsConfig,
-                        scriptUrl: cleaned,
+                        spreadsheetUrl: cleaned,
+                        spreadsheetId: id,
+                        vesselsSheetName: vesselsSheetDraft,
+                        requirementsSheetName: reqSheetDraft,
                         autoSync: autoSyncDraft,
                       });
-                      void onSyncSheetsNow(cleaned);
+                      void onSyncSheetsNow({
+                        spreadsheetUrl: cleaned,
+                        vesselsSheetName: vesselsSheetDraft,
+                        requirementsSheetName: reqSheetDraft,
+                      });
                     }}
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#0071e3] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#0077ed] disabled:opacity-40"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${isSyncingSheets ? 'animate-spin' : ''}`} />
-                    {isSyncingSheets ? 'Sincronizando…' : 'Sincronizar ahora'}
+                    {isSyncingSheets ? 'Leyendo Google Sheets…' : 'Traer de Sheets y publicar'}
                   </button>
+                  {pendingSheetsCount > 0 && urlValid && (
+                    <button
+                      type="button"
+                      disabled={isSyncingSheets}
+                      onClick={onPushPendingToSheets}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#15803d] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#166534] disabled:opacity-40"
+                    >
+                      <UploadCloud className="h-3.5 w-3.5" />
+                      Enviar {pendingSheetsCount} cambio{pendingSheetsCount === 1 ? '' : 's'} a Sheets
+                    </button>
+                  )}
                 </div>
 
-                {scriptUrlDraft !== DEFAULT_APPS_SCRIPT_URL && (
-                  <button
-                    type="button"
-                    onClick={() => setScriptUrlDraft(DEFAULT_APPS_SCRIPT_URL)}
-                    className="text-[12.5px] font-medium text-[#6e6e73] hover:text-[#1d1d1f]"
+                {parsedSpreadsheetId && (
+                  <a
+                    href={buildSpreadsheetWebUrl(parsedSpreadsheetId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#0071e3] hover:underline"
                   >
-                    Restaurar URL original
-                  </button>
+                    Abrir hoja <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
                 )}
               </div>
             </form>
 
-            {/* Bidirectional Channels Summary */}
+            {/* How direct connection works */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
               <div className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] p-4">
                 <p className="text-[12px] font-semibold text-[#0071e3]">Canal 1 · Operaciones</p>
                 <p className="mt-1 font-display text-[14.5px] font-semibold text-[#1d1d1f]">
-                  Hoja «Control Marítimo» (Cols B–V)
+                  {sheetsConfig.vesselsSheetName || 'Pestaña de Control Marítimo'}
                 </p>
                 <p className="mt-1 text-[12.5px] text-[#6e6e73] leading-relaxed">
-                  Lee y actualiza buques Charter / Husbandry, estatus de 6 etapas, ETA / ETB / ETD, JOB, DA DESK, anticipo y bitácora cronológica.
+                  Al traer datos desde Sheets, se guardan en la base compartida y aparecen al instante en las pantallas de todos tus operadores.
                 </p>
               </div>
               <div className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] p-4">
                 <p className="text-[12px] font-semibold text-[#0071e3]">Canal 2 · Requerimientos y Correos</p>
                 <p className="mt-1 font-display text-[14.5px] font-semibold text-[#1d1d1f]">
-                  Hoja «Registro General» (Cols B–J)
+                  {sheetsConfig.requirementsSheetName || 'Pestaña de Registro General'}
                 </p>
                 <p className="mt-1 text-[12.5px] text-[#6e6e73] leading-relaxed">
-                  Registra correos pegados y requerimientos en la primera fila libre, añade observaciones con fecha/hora y calcula tiempos de respuesta al cerrar.
+                  Los registros creados por tus operadores quedan marcados para enviarse a tu hoja de cálculo cuando tú lo confirmes.
                 </p>
               </div>
-            </div>
-
-            {/* Ready-to-paste ApiBridgeISS.gs Box */}
-            <div className="rounded-2xl border border-[#e8e8ed] bg-[#f5f5f7]/70 p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="font-display text-[14px] font-semibold text-[#1d1d1f]">
-                    Código puente para tu Apps Script (ApiBridgeISS.gs)
-                  </p>
-                  <p className="text-[12.5px] text-[#6e6e73]">
-                    Pégalo una sola vez en tu proyecto de Apps Script para habilitar lectura y escritura JSON sin afectar tu Dashboard actual.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCopyBridgeCode}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1d1d1f] px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:bg-black"
-                  >
-                    {copiedBridge ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copiedBridge ? 'Código copiado' : 'Copiar ApiBridgeISS.gs'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowBridgeCode((prev) => !prev)}
-                    className="rounded-full border border-[#d2d2d7] bg-white px-3 py-1.5 text-[12px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]"
-                  >
-                    {showBridgeCode ? 'Ocultar código' : 'Ver código'}
-                  </button>
-                </div>
-              </div>
-
-              <ol className="list-decimal list-inside space-y-1 text-[12.5px] text-[#424245]">
-                <li>
-                  Abre <strong>Extensiones → Apps Script</strong> en tu hoja <em>SOF Buques</em>, crea el archivo <code className="font-mono text-[11.5px]">ApiBridgeISS.gs</code> y pega el código copiado.
-                </li>
-                <li>
-                  En <code className="font-mono text-[11.5px]">Code.gs</code>, elimina o comenta las últimas 3 líneas de <code className="font-mono text-[11.5px]">function doGet(e)</code> (ahora las maneja <code className="font-mono text-[11.5px]">ApiBridgeISS.gs</code> manteniendo tu Dashboard intacto).
-                </li>
-                <li>
-                  Ve a <strong>Implementar → Administrar implementaciones → Editar → Versión: Nueva versión → Implementar</strong> (tu URL <code className="font-mono text-[11.5px]">/exec</code> sigue siendo exactamente la misma).
-                </li>
-              </ol>
-
-              {showBridgeCode && (
-                <pre className="max-h-64 overflow-auto rounded-xl border border-[#d2d2d7] bg-[#1d1d1f] p-3.5 font-mono text-[11.5px] leading-relaxed text-[#f5f5f7]">
-                  {APPS_SCRIPT_BRIDGE_CODE}
-                </pre>
-              )}
-
-              {urlValid && (
-                <div className="pt-1 flex justify-end">
-                  <a
-                    href={scriptUrlDraft}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[12px] font-medium text-[#0071e3] hover:underline"
-                  >
-                    Abrir Apps Script actual <ExternalLink className="h-3 w-3" />
-                  </a>
-                </div>
-              )}
             </div>
           </div>
         )}

@@ -1,0 +1,353 @@
+{
+  "entities": {
+    "WorkspaceConfig": {
+      "title": "WorkspaceConfig",
+      "description": "Shared operational branding and non-secret Google Sheets metadata for the ISS Marine workspace.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string", "maxLength": 120 },
+        "companyName": { "type": "string", "maxLength": 160 },
+        "logoImage": { "type": "string", "maxLength": 350000 },
+        "heroEyebrow": { "type": "string", "maxLength": 160 },
+        "heroTitle": { "type": "string", "maxLength": 200 },
+        "heroSubtitle": { "type": "string", "maxLength": 600 },
+        "heroPrimaryCta": { "type": "string", "maxLength": 80 },
+        "heroSecondaryCta": { "type": "string", "maxLength": 80 },
+        "heroImage": { "type": "string", "maxLength": 350000 },
+        "modulesTitle": { "type": "string", "maxLength": 160 },
+        "modulesSubtitle": { "type": "string", "maxLength": 400 },
+        "charterTag": { "type": "string", "maxLength": 120 },
+        "charterTitle": { "type": "string", "maxLength": 120 },
+        "charterDescription": { "type": "string", "maxLength": 500 },
+        "charterImage": { "type": "string", "maxLength": 350000 },
+        "husbandryTag": { "type": "string", "maxLength": 120 },
+        "husbandryTitle": { "type": "string", "maxLength": 120 },
+        "husbandryDescription": { "type": "string", "maxLength": 500 },
+        "husbandryImage": { "type": "string", "maxLength": 350000 },
+        "financeTag": { "type": "string", "maxLength": 120 },
+        "financeTitle": { "type": "string", "maxLength": 120 },
+        "financeDescription": { "type": "string", "maxLength": 600 },
+        "footerTagline": { "type": "string", "maxLength": 240 },
+        "spreadsheetTitle": { "type": "string", "maxLength": 200 },
+        "vesselsSheetName": { "type": "string", "maxLength": 120 },
+        "requirementsSheetName": { "type": "string", "maxLength": 120 },
+        "lastSyncAt": { "type": "string", "maxLength": 40 },
+        "lastSyncMessage": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandName", "companyName", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized administrator account mapped by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "OperatorPrivate": {
+      "title": "OperatorPrivate",
+      "description": "Admin-only operator directory entry containing contact email and credential linkage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nombre": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "area": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-z0-9._\\-]+$" },
+        "correo": { "type": "string", "maxLength": 160 },
+        "activo": { "type": "boolean" },
+        "accessKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nombre", "area", "username", "activo", "accessKey", "createdAt", "updatedAt"]
+    },
+    "OperatorAccess": {
+      "title": "OperatorAccess",
+      "description": "Non-PII lookup record keyed by SHA-256 hex digest of username:passcode for operator authentication and Firestore write authorization.",
+      "type": "object",
+      "properties": {
+        "operatorId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nombre": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "area": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-z0-9._\\-]+$" },
+        "activo": { "type": "boolean" },
+        "workspaceId": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["operatorId", "nombre", "area", "username", "activo", "workspaceId", "updatedAt"]
+    },
+    "Vessel": {
+      "title": "Vessel",
+      "description": "Maritime vessel port call tracked in real time across Admin and Operational users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "division": { "type": "string", "enum": ["Charter Agent", "Husbandry Agent"] },
+        "buque": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "puerto": { "type": "string", "maxLength": 120 },
+        "terminal": { "type": "string", "maxLength": 160 },
+        "estatus": {
+          "type": "string",
+          "enum": ["Nominado", "En tránsito", "Arribado", "Fondeado", "Atracado", "Zarpó"]
+        },
+        "operacion": { "type": "string", "maxLength": 200 },
+        "cantidad": { "type": "string", "maxLength": 160 },
+        "eta": { "type": "string", "maxLength": 40 },
+        "etb": { "type": "string", "maxLength": 40 },
+        "etd": { "type": "string", "maxLength": 40 },
+        "job": { "type": "string", "maxLength": 80 },
+        "daDesk": { "type": "string", "maxLength": 80 },
+        "anticipo": { "type": "string", "maxLength": 80 },
+        "imo": { "type": "string", "maxLength": 40 },
+        "grt": { "type": "string", "maxLength": 40 },
+        "loa": { "type": "string", "maxLength": 40 },
+        "beam": { "type": "string", "maxLength": 40 },
+        "sistemaActualizado": { "type": "boolean" },
+        "bitacora": { "type": "string", "maxLength": 20000 },
+        "sheetRow": { "type": "number" },
+        "pendingSheetsSync": { "type": "boolean" },
+        "operatorAccessKey": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "division",
+        "buque",
+        "puerto",
+        "terminal",
+        "estatus",
+        "operacion",
+        "cantidad",
+        "eta",
+        "etb",
+        "etd",
+        "job",
+        "daDesk",
+        "anticipo",
+        "imo",
+        "grt",
+        "loa",
+        "beam",
+        "sistemaActualizado",
+        "bitacora",
+        "pendingSheetsSync",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Requirement": {
+      "title": "Requirement",
+      "description": "Operational maritime requirement or analyzed email logged in real time.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fecha": { "type": "string", "maxLength": 40 },
+        "usuario": { "type": "string", "maxLength": 120 },
+        "tipo": { "type": "string", "maxLength": 80 },
+        "buque": { "type": "string", "maxLength": 160 },
+        "puerto": { "type": "string", "maxLength": 120 },
+        "asunto": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "requerimiento": { "type": "string", "maxLength": 8000 },
+        "observaciones": { "type": "string", "maxLength": 16000 },
+        "estatus": { "type": "string", "enum": ["EN PROCESO", "FINALIZADO"] },
+        "fechaFin": { "type": "string", "maxLength": 40 },
+        "tiempoRespuesta": { "type": "string", "maxLength": 60 },
+        "sheetRow": { "type": "number" },
+        "pendingSheetsSync": { "type": "boolean" },
+        "operatorAccessKey": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "fecha",
+        "usuario",
+        "tipo",
+        "buque",
+        "puerto",
+        "asunto",
+        "requerimiento",
+        "observaciones",
+        "estatus",
+        "fechaFin",
+        "tiempoRespuesta",
+        "pendingSheetsSync",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FinanceService": {
+      "title": "FinanceService",
+      "description": "Admin-only commercial service financial dossier.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 32 },
+        "creado": { "type": "string", "maxLength": 30 },
+        "tipo": { "type": "string", "maxLength": 40 },
+        "buque": { "type": "string", "maxLength": 160 },
+        "puerto": { "type": "string", "maxLength": 120 },
+        "cliente": { "type": "string", "maxLength": 160 },
+        "job": { "type": "string", "maxLength": 80 },
+        "moneda": { "type": "string", "enum": ["USD", "MXN"] },
+        "venta": { "type": "number" },
+        "honorarios": { "type": "number" },
+        "estado": { "type": "string", "enum": ["ABIERTO", "EN CURSO", "CERRADO"] },
+        "notas": { "type": "string", "maxLength": 4000 },
+        "ivaVenta": { "type": "string", "enum": ["16", "0", "EXENTO"] },
+        "anticipoInicial": { "type": "number" },
+        "estadoAnticipoInicial": { "type": "string", "enum": ["ACTIVO", "ANULADO"] },
+        "notaAnticipoInicial": { "type": "string", "maxLength": 1000 },
+        "margenSubagente": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "creado", "buque", "cliente", "moneda", "venta", "honorarios", "estado", "updatedAt"]
+    },
+    "FinanceMovement": {
+      "title": "FinanceMovement",
+      "description": "Admin-only financial cash movement linked to a FinanceService.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 32 },
+        "serviceId": { "type": "string", "maxLength": 80 },
+        "fecha": { "type": "string", "maxLength": 30 },
+        "clase": { "type": "string", "maxLength": 40 },
+        "concepto": { "type": "string", "maxLength": 300 },
+        "contraparte": { "type": "string", "maxLength": 160 },
+        "monto": { "type": "number" },
+        "moneda": { "type": "string", "enum": ["USD", "MXN"] },
+        "referencia": { "type": "string", "maxLength": 120 },
+        "observaciones": { "type": "string", "maxLength": 2000 },
+        "registrado": { "type": "string", "maxLength": 40 },
+        "estado": { "type": "string", "enum": ["ACTIVO", "ANULADO"] },
+        "ivaCosto": { "type": "string", "enum": ["16", "0", "EXENTO"] },
+        "categoriaContraparte": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "serviceId", "fecha", "clase", "monto", "moneda", "estado", "updatedAt"]
+    },
+    "FleetVehicle": {
+      "title": "FleetVehicle",
+      "description": "Company vehicle tracked for operational trips and fuel fills.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 32 },
+        "placas": { "type": "string", "maxLength": 30 },
+        "nombre": { "type": "string", "maxLength": 120 },
+        "marca": { "type": "string", "maxLength": 80 },
+        "modelo": { "type": "string", "maxLength": 80 },
+        "anio": { "type": "number" },
+        "area": { "type": "string", "maxLength": 120 },
+        "combustible": { "type": "string", "enum": ["Gasolina", "Diésel", "Híbrido"] },
+        "estado": { "type": "string", "enum": ["ACTIVO", "INACTIVO"] },
+        "notas": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "placas", "nombre", "estado", "updatedAt"]
+    },
+    "VehicleTrip": {
+      "title": "VehicleTrip",
+      "description": "Operational vehicle trip log synced in real time.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 32 },
+        "vehicleId": { "type": "string", "maxLength": 80 },
+        "inicio": { "type": "string", "maxLength": 40 },
+        "fin": { "type": "string", "maxLength": 40 },
+        "conductor": { "type": "string", "maxLength": 120 },
+        "odoInicio": { "type": "number" },
+        "odoFin": { "type": "number" },
+        "km": { "type": "number" },
+        "motivo": { "type": "string", "maxLength": 300 },
+        "ruta": { "type": "string", "maxLength": 300 },
+        "observaciones": { "type": "string", "maxLength": 2000 },
+        "operatorAccessKey": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "vehicleId", "inicio", "fin", "conductor", "odoInicio", "odoFin", "km", "updatedAt"]
+    },
+    "FuelFill": {
+      "title": "FuelFill",
+      "description": "Operational fuel fill record synced in real time.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 32 },
+        "vehicleId": { "type": "string", "maxLength": 80 },
+        "fecha": { "type": "string", "maxLength": 40 },
+        "odometro": { "type": "number" },
+        "litros": { "type": "number" },
+        "importe": { "type": "number" },
+        "moneda": { "type": "string", "enum": ["USD", "MXN"] },
+        "estacion": { "type": "string", "maxLength": 160 },
+        "ticket": { "type": "string", "maxLength": 80 },
+        "conductor": { "type": "string", "maxLength": 120 },
+        "observaciones": { "type": "string", "maxLength": 2000 },
+        "operatorAccessKey": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "vehicleId", "fecha", "odometro", "litros", "importe", "moneda", "conductor", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/WorkspaceConfig" },
+      "description": "Workspace branding and non-secret Google Sheets sync status."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Admin accounts authorized via verified Google login."
+    },
+    "/operators/{operatorId}": {
+      "schema": { "$ref": "#/entities/OperatorPrivate" },
+      "description": "Admin-only private operator directory including email PII."
+    },
+    "/operatorAccess/{accessKey}": {
+      "schema": { "$ref": "#/entities/OperatorAccess" },
+      "description": "Non-PII credential hash lookup for operator login and write authorization."
+    },
+    "/vessels/{vesselId}": {
+      "schema": { "$ref": "#/entities/Vessel" },
+      "description": "Real-time shared maritime vessel port calls."
+    },
+    "/requirements/{reqId}": {
+      "schema": { "$ref": "#/entities/Requirement" },
+      "description": "Real-time shared maritime requirements and analyzed emails."
+    },
+    "/financeServices/{serviceId}": {
+      "schema": { "$ref": "#/entities/FinanceService" },
+      "description": "Admin-only commercial financial dossiers."
+    },
+    "/financeMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/FinanceMovement" },
+      "description": "Admin-only financial cash movements."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/FleetVehicle" },
+      "description": "Shared company fleet vehicles."
+    },
+    "/vehicleTrips/{tripId}": {
+      "schema": { "$ref": "#/entities/VehicleTrip" },
+      "description": "Real-time shared vehicle trip logs."
+    },
+    "/fuelFills/{fillId}": {
+      "schema": { "$ref": "#/entities/FuelFill" },
+      "description": "Real-time shared fuel fill logs."
+    }
+  }
+}

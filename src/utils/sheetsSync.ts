@@ -1,49 +1,40 @@
-import type {
-  AgencyDivision,
-  FinanceMovement,
-  FinanceService,
-  FleetVehicle,
-  FuelFill,
-  Requirement,
-  VehicleTrip,
-  Vessel,
-} from '../types/iss.ts';
+import type { AgencyDivision, Requirement, Vessel } from '../types/iss.ts';
 import { normalizeVesselStatus } from './maritime.ts';
 
-export type SheetsWriteAction =
-  | 'upsertVessel'
-  | 'upsertRequirement'
-  | 'pasteEmail'
-  | 'saveFinanceService'
-  | 'addFinanceMovement'
-  | 'annulFinanceMovement'
-  | 'classifyFinanceMovement'
-  | 'saveVehicleRecord';
+const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
+
+export interface SpreadsheetMetadata {
+  spreadsheetId: string;
+  title: string;
+  sheetNames: string[];
+  suggestedVesselsSheet: string;
+  suggestedRequirementsSheet: string;
+}
 
 export interface SheetsPullSuccess {
   ok: true;
+  spreadsheetId: string;
+  spreadsheetTitle: string;
+  availableSheets: string[];
+  vesselsSheetName: string;
+  requirementsSheetName: string;
   vessels: Vessel[];
   requirements: Requirement[];
-  financeServices?: FinanceService[];
-  financeMovements?: FinanceMovement[];
-  vehicles?: FleetVehicle[];
-  vehicleTrips?: VehicleTrip[];
-  fuelFills?: FuelFill[];
   serverTime: string;
 }
 
 export interface SheetsPullFailure {
   ok: false;
-  reason: 'invalid_url' | 'needs_bridge' | 'network' | 'error';
+  reason: 'invalid_url' | 'unauthorized' | 'forbidden' | 'not_found' | 'network' | 'error';
   message: string;
 }
 
 export type SheetsPullResult = SheetsPullSuccess | SheetsPullFailure;
 
-export interface SheetsPushResult {
+export interface SheetsWriteResult {
   ok: boolean;
   row?: number;
-  needsBridge?: boolean;
+  unauthorized?: boolean;
   message: string;
 }
 
@@ -66,21 +57,58 @@ const KNOWN_PORTS = [
   'Zihuatanejo',
   'Costa Maya',
   'Progreso',
+  'Salina Cruz',
+  'Topolobampo',
+  'Pajaritos',
+  'Seybaplaya',
+  'Ciudad del Carmen',
 ];
 
-export function isValidAppsScriptUrl(url: string): boolean {
-  const trimmed = (url || '').trim();
-  if (!trimmed) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return (
-      parsed.protocol === 'https:' &&
-      parsed.hostname === 'script.google.com' &&
-      parsed.pathname.includes('/macros/s/')
-    );
-  } catch {
-    return false;
+function normalizeHeader(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim();
+}
+
+export function extractSpreadsheetId(input: string): string | null {
+  const trimmed = (input || '').trim();
+  if (!trimmed) return null;
+
+  // Match full Google Sheets URL: https://docs.google.com/spreadsheets/d/{ID}/...
+  const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]{15,})/);
+  if (urlMatch) {
+    return urlMatch[1];
   }
+
+  // Allow direct spreadsheet ID pasted by the user (reject other URLs like script.google.com)
+  if (/^[a-zA-Z0-9-_]{20,}$/.test(trimmed)) {
+    return trimmed;
+  }
+
+  return null;
+}
+
+export function buildSpreadsheetWebUrl(spreadsheetId: string): string {
+  return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+}
+
+export function columnIndexToLetter(zeroBasedIndex: number): string {
+  let n = zeroBasedIndex + 1;
+  let result = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    result = String.fromCharCode(65 + rem) + result;
+    n = Math.floor((n - 1) / 26);
+  }
+  return result;
+}
+
+function escapeSheetTitle(title: string): string {
+  return `'${title.replace(/'/g, "''")}'`;
 }
 
 export function normalizeSheetDate(value: unknown, fallback = ''): string {
@@ -89,14 +117,23 @@ export function normalizeSheetDate(value: unknown, fallback = ''): string {
   if (!raw) return fallback;
   if (/^tbc$/i.test(raw)) return 'TBC';
 
-  // Already YYYY-MM-DD HH:mm
   if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/.test(raw)) {
     return raw;
   }
 
-  // ISO timestamp from Apps Script JSON.stringify(Date)
+  // Handle dd/mm/yyyy HH:mm or dd-mm-yyyy HH:mm commonly formatted in Google Sheets (es-MX)
+  const dmyMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (dmyMatch) {
+    const d = dmyMatch[1].padStart(2, '0');
+    const m = dmyMatch[2].padStart(2, '0');
+    const y = dmyMatch[3];
+    const hh = (dmyMatch[4] || '00').padStart(2, '0');
+    const mm = (dmyMatch[5] || '00').padStart(2, '0');
+    return `${y}-${m}-${d} ${hh}:${mm}`;
+  }
+
   const date = new Date(raw);
-  if (!Number.isNaN(date.getTime())) {
+  if (!Number.isNaN(date.getTime()) && /\d{4}/.test(raw)) {
     const y = date.getFullYear();
     const m = String(date.getMonth() + 1).padStart(2, '0');
     const d = String(date.getDate()).padStart(2, '0');
@@ -115,14 +152,13 @@ export function normalizeAgencyDivision(rawTipoAg: unknown): AgencyDivision {
 }
 
 export function detectPortFromText(text: string): string {
-  const lower = text.toLowerCase();
+  const lower = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   for (const port of KNOWN_PORTS) {
     const normalizedPort = port
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
-    const normalizedText = lower.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    if (normalizedText.includes(normalizedPort)) {
+    if (lower.includes(normalizedPort)) {
       return port;
     }
   }
@@ -145,7 +181,11 @@ export function mapSheetBarcoToVessel(raw: Record<string, unknown>, index: numbe
   const job = String(raw.job || '').trim();
   const sistemaRaw = raw.sistema;
   const sistemaActualizado =
-    sistemaRaw === true || String(sistemaRaw || '').toUpperCase() === 'TRUE' || String(sistemaRaw || '').toUpperCase() === 'VERDADERO';
+    sistemaRaw === true ||
+    String(sistemaRaw || '').toUpperCase() === 'TRUE' ||
+    String(sistemaRaw || '').toUpperCase() === 'VERDADERO' ||
+    String(sistemaRaw || '').toUpperCase() === 'SI' ||
+    String(sistemaRaw || '').toUpperCase() === 'SÍ';
 
   return {
     id: job ? `SH-VES-${job}` : `SH-VES-R${sheetRow}`,
@@ -207,162 +247,685 @@ export function mapSheetPendienteToRequirement(
   };
 }
 
-function buildApiGetUrl(scriptUrl: string, action: string): string {
-  const url = new URL(scriptUrl.trim());
-  url.searchParams.set('api', '1');
-  url.searchParams.set('action', action);
-  url.searchParams.set('_t', String(Date.now()));
-  return url.toString();
+type VesselFieldKey =
+  | 'buque'
+  | 'puerto'
+  | 'terminal'
+  | 'estatus'
+  | 'tipoAG'
+  | 'trb'
+  | 'imo'
+  | 'loa'
+  | 'beam'
+  | 'job'
+  | 'daDesk'
+  | 'operacion'
+  | 'producto'
+  | 'eta'
+  | 'etb'
+  | 'etd'
+  | 'anticipo'
+  | 'sistema'
+  | 'bitacora';
+
+type ReqFieldKey =
+  | 'status'
+  | 'fechaRecep'
+  | 'fechaFin'
+  | 'tiempoResp'
+  | 'tipo'
+  | 'asunto'
+  | 'requerimiento'
+  | 'observacion'
+  | 'usuario'
+  | 'buque'
+  | 'puerto';
+
+const VESSEL_HEADER_MATCHERS: Array<{ key: VesselFieldKey; patterns: RegExp[] }> = [
+  { key: 'buque', patterns: [/^BUQUE$/, /NOMBRE.*BUQUE/, /^VESSEL/, /^M V$/, /^BARCO$/] },
+  { key: 'puerto', patterns: [/^PUERTO$/, /^PORT$/] },
+  { key: 'terminal', patterns: [/TERMINAL/, /MUELLE/, /BERTH/] },
+  { key: 'estatus', patterns: [/^ESTATUS$/, /^STATUS$/, /^ESTADO$/] },
+  { key: 'tipoAG', patterns: [/TIPO AG/, /AGENCIA/, /DIVISION/, /SERVICIO AG/, /^TIPO$/] },
+  { key: 'trb', patterns: [/^TRB$/, /^GRT$/, /TONELAJE/] },
+  { key: 'imo', patterns: [/^IMO/] },
+  { key: 'loa', patterns: [/^LOA$/, /ESLORA/] },
+  { key: 'beam', patterns: [/^BEAM$/, /MANGA/] },
+  { key: 'job', patterns: [/^JOB/, /EXPEDIENTE/, /REFERENCIA/] },
+  { key: 'daDesk', patterns: [/DA DESK/, /DADESK/, /^DA$/] },
+  { key: 'operacion', patterns: [/OPERACION/, /OPERATION/, /CARGA DESCARGA/, /ACTIVIDAD/] },
+  { key: 'producto', patterns: [/PRODUCTO/, /CANTIDAD/, /CARGO/, /VOLUMEN/, /TONELADAS/] },
+  { key: 'eta', patterns: [/^ETA\b/] },
+  { key: 'etb', patterns: [/^ETB\b/] },
+  { key: 'etd', patterns: [/^ETD\b/] },
+  { key: 'anticipo', patterns: [/ANTICIPO/, /PREFUND/, /PDA/, /FONDOS/] },
+  { key: 'sistema', patterns: [/SISTEMA/, /ACTUALIZADO/, /SOF/] },
+  { key: 'bitacora', patterns: [/BITACORA/, /COMENTARIOS/, /SEGUIMIENTO/, /NOTAS/, /LOG/] },
+];
+
+const REQ_HEADER_MATCHERS: Array<{ key: ReqFieldKey; patterns: RegExp[] }> = [
+  { key: 'status', patterns: [/^ESTATUS$/, /^STATUS$/, /^ESTADO$/] },
+  { key: 'fechaRecep', patterns: [/FECHA.*RECEP/, /FECHA.*INGRESO/, /FECHA.*INICIO/, /RECEPCION/, /^FECHA$/] },
+  { key: 'fechaFin', patterns: [/FECHA.*FIN/, /FECHA.*CIERRE/, /FECHA.*TERMINO/, /CIERRE/] },
+  { key: 'tiempoResp', patterns: [/TIEMPO.*RESP/, /SLA/, /DURACION/, /TIEMPO$/] },
+  { key: 'tipo', patterns: [/^TIPO/, /CATEGORIA/, /CLASIFICACION/, /TEMA/] },
+  { key: 'asunto', patterns: [/ASUNTO/, /SUBJECT/, /TITULO/] },
+  { key: 'requerimiento', patterns: [/REQUERIMIENTO/, /SOLICITUD/, /DESCRIPCION/, /DETALLE/, /MOTIVO/] },
+  { key: 'observacion', patterns: [/OBSERVACION/, /HISTORIAL/, /SEGUIMIENTO/, /COMENTARIO/, /NOTAS/] },
+  { key: 'usuario', patterns: [/USUARIO/, /OPERADOR/, /RESPONSABLE/, /EJECUTIVO/, /AUTOR/] },
+  { key: 'buque', patterns: [/^BUQUE$/, /^VESSEL/, /^BARCO$/] },
+  { key: 'puerto', patterns: [/^PUERTO$/, /^PORT$/] },
+];
+
+export interface DetectedSheetLayout<K extends string> {
+  headerRowIndex: number; // 0-based index in values array
+  dataStartRow: number; // 1-based sheet row number
+  columns: Partial<Record<K, number>>; // 0-based column index
 }
 
-export async function pullFromGoogleSheets(scriptUrl: string): Promise<SheetsPullResult> {
-  if (!isValidAppsScriptUrl(scriptUrl)) {
+export function detectVesselSheetLayout(values: string[][]): DetectedSheetLayout<VesselFieldKey> {
+  const maxScan = Math.min(values.length, 10);
+  let bestRow = -1;
+  let bestMap: Partial<Record<VesselFieldKey, number>> = {};
+  let bestScore = 0;
+
+  for (let r = 0; r < maxScan; r++) {
+    const row = values[r] || [];
+    const currentMap: Partial<Record<VesselFieldKey, number>> = {};
+    for (let c = 0; c < row.length; c++) {
+      const h = normalizeHeader(row[c]);
+      if (!h) continue;
+      for (const matcher of VESSEL_HEADER_MATCHERS) {
+        if (currentMap[matcher.key] !== undefined) continue;
+        if (matcher.patterns.some((p) => p.test(h))) {
+          currentMap[matcher.key] = c;
+          break;
+        }
+      }
+    }
+    const score = Object.keys(currentMap).length;
+    if (score > bestScore && currentMap.buque !== undefined) {
+      bestScore = score;
+      bestRow = r;
+      bestMap = currentMap;
+    }
+  }
+
+  if (bestRow >= 0 && bestScore >= 2) {
+    return {
+      headerRowIndex: bestRow,
+      dataStartRow: bestRow + 2,
+      columns: bestMap,
+    };
+  }
+
+  // Fallback to standard Control Marítimo layout (Cols B–V, header row 1)
+  return {
+    headerRowIndex: 0,
+    dataStartRow: 2,
+    columns: {
+      tipoAG: 1,
+      buque: 2,
+      puerto: 3,
+      terminal: 4,
+      estatus: 5,
+      operacion: 6,
+      producto: 7,
+      eta: 8,
+      etb: 9,
+      etd: 10,
+      job: 11,
+      daDesk: 12,
+      anticipo: 13,
+      imo: 14,
+      trb: 15,
+      loa: 16,
+      beam: 17,
+      sistema: 18,
+      bitacora: 19,
+    },
+  };
+}
+
+export function detectRequirementSheetLayout(values: string[][]): DetectedSheetLayout<ReqFieldKey> {
+  const maxScan = Math.min(values.length, 10);
+  let bestRow = -1;
+  let bestMap: Partial<Record<ReqFieldKey, number>> = {};
+  let bestScore = 0;
+
+  for (let r = 0; r < maxScan; r++) {
+    const row = values[r] || [];
+    const currentMap: Partial<Record<ReqFieldKey, number>> = {};
+    for (let c = 0; c < row.length; c++) {
+      const h = normalizeHeader(row[c]);
+      if (!h) continue;
+      for (const matcher of REQ_HEADER_MATCHERS) {
+        if (currentMap[matcher.key] !== undefined) continue;
+        if (matcher.patterns.some((p) => p.test(h))) {
+          currentMap[matcher.key] = c;
+          break;
+        }
+      }
+    }
+    const score = Object.keys(currentMap).length;
+    if (score > bestScore && (currentMap.asunto !== undefined || currentMap.requerimiento !== undefined)) {
+      bestScore = score;
+      bestRow = r;
+      bestMap = currentMap;
+    }
+  }
+
+  if (bestRow >= 0 && bestScore >= 2) {
+    return {
+      headerRowIndex: bestRow,
+      dataStartRow: bestRow + 2,
+      columns: bestMap,
+    };
+  }
+
+  // Fallback to standard Registro General layout (Cols B–J, header row 1)
+  return {
+    headerRowIndex: 0,
+    dataStartRow: 2,
+    columns: {
+      fechaRecep: 1,
+      usuario: 2,
+      tipo: 3,
+      asunto: 4,
+      requerimiento: 5,
+      observacion: 6,
+      status: 7,
+      fechaFin: 8,
+      tiempoResp: 9,
+    },
+  };
+}
+
+export function parseVesselsFromSheetValues(values: string[][]): Vessel[] {
+  if (!values.length) return [];
+  const layout = detectVesselSheetLayout(values);
+  const cols = layout.columns;
+  const vessels: Vessel[] = [];
+
+  for (let i = layout.headerRowIndex + 1; i < values.length; i++) {
+    const row = values[i] || [];
+    const buqueVal = cols.buque !== undefined ? String(row[cols.buque] ?? '').trim() : '';
+    if (!buqueVal) continue;
+
+    const get = (k: VesselFieldKey) => {
+      const idx = cols[k];
+      return idx !== undefined ? row[idx] : undefined;
+    };
+
+    vessels.push(
+      mapSheetBarcoToVessel(
+        {
+          sheetRow: i + 1,
+          buque: buqueVal,
+          puerto: get('puerto'),
+          terminal: get('terminal'),
+          estatus: get('estatus'),
+          tipoAG: get('tipoAG'),
+          trb: get('trb'),
+          imo: get('imo'),
+          loa: get('loa'),
+          beam: get('beam'),
+          job: get('job'),
+          daDesk: get('daDesk'),
+          operacion: get('operacion'),
+          producto: get('producto'),
+          eta: get('eta'),
+          etb: get('etb'),
+          etd: get('etd'),
+          anticipo: get('anticipo'),
+          sistema: get('sistema'),
+          bitacora: get('bitacora'),
+        },
+        vessels.length
+      )
+    );
+  }
+
+  return vessels;
+}
+
+export function parseRequirementsFromSheetValues(values: string[][]): Requirement[] {
+  if (!values.length) return [];
+  const layout = detectRequirementSheetLayout(values);
+  const cols = layout.columns;
+  const requirements: Requirement[] = [];
+
+  for (let i = layout.headerRowIndex + 1; i < values.length; i++) {
+    const row = values[i] || [];
+    const asuntoVal = cols.asunto !== undefined ? String(row[cols.asunto] ?? '').trim() : '';
+    const reqVal = cols.requerimiento !== undefined ? String(row[cols.requerimiento] ?? '').trim() : '';
+    const statusVal = cols.status !== undefined ? String(row[cols.status] ?? '').trim() : '';
+
+    if (!asuntoVal && !reqVal) continue;
+
+    const get = (k: ReqFieldKey) => {
+      const idx = cols[k];
+      return idx !== undefined ? row[idx] : undefined;
+    };
+
+    requirements.push(
+      mapSheetPendienteToRequirement(
+        {
+          sheetRow: i + 1,
+          status: statusVal || 'EN PROCESO',
+          fechaRecep: get('fechaRecep'),
+          fechaFin: get('fechaFin'),
+          tiempoResp: get('tiempoResp'),
+          tipo: get('tipo'),
+          asunto: asuntoVal,
+          requerimiento: reqVal,
+          observacion: get('observacion'),
+          usuario: get('usuario'),
+          buque: get('buque'),
+          puerto: get('puerto'),
+        },
+        requirements.length
+      )
+    );
+  }
+
+  return requirements;
+}
+
+export function pickSuggestedSheets(sheetNames: string[]): {
+  vesselsSheet: string;
+  requirementsSheet: string;
+} {
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+  const vesselsSheet =
+    sheetNames.find((name) => /control.*marit|maritim|buques|barcos|flota|escalas/.test(norm(name))) ||
+    sheetNames[0] ||
+    '';
+
+  const requirementsSheet =
+    sheetNames.find(
+      (name) =>
+        name !== vesselsSheet &&
+        /registro.*general|requerimiento|pendiente|novedad|correo|registro/.test(norm(name))
+    ) ||
+    sheetNames.find((name) => name !== vesselsSheet) ||
+    '';
+
+  return { vesselsSheet, requirementsSheet };
+}
+
+async function fetchSheetValues(
+  spreadsheetId: string,
+  sheetName: string,
+  accessToken: string
+): Promise<string[][]> {
+  const range = encodeURIComponent(`${escapeSheetTitle(sheetName)}!A1:Z2000`);
+  const res = await fetch(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${range}?valueRenderOption=FORMATTED_VALUE`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    const msg = errBody?.error?.message || `HTTP ${res.status}`;
+    const error = new Error(msg) as Error & { status?: number };
+    error.status = res.status;
+    throw error;
+  }
+  const data = (await res.json()) as { values?: string[][] };
+  return Array.isArray(data.values) ? data.values : [];
+}
+
+export async function fetchSpreadsheetMetadata(
+  spreadsheetId: string,
+  accessToken: string
+): Promise<SpreadsheetMetadata> {
+  const res = await fetch(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}?fields=properties.title,sheets.properties(sheetId,title)`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    const msg = errBody?.error?.message || `HTTP ${res.status}`;
+    const error = new Error(msg) as Error & { status?: number };
+    error.status = res.status;
+    throw error;
+  }
+
+  const data = (await res.json()) as {
+    properties?: { title?: string };
+    sheets?: Array<{ properties?: { title?: string } }>;
+  };
+
+  const title = data.properties?.title || 'Hoja de cálculo de Google';
+  const sheetNames = (data.sheets || [])
+    .map((s) => s.properties?.title)
+    .filter((t): t is string => Boolean(t));
+
+  const suggested = pickSuggestedSheets(sheetNames);
+
+  return {
+    spreadsheetId,
+    title,
+    sheetNames,
+    suggestedVesselsSheet: suggested.vesselsSheet,
+    suggestedRequirementsSheet: suggested.requirementsSheet,
+  };
+}
+
+export async function pullFromGoogleSheets(
+  spreadsheetUrlOrId: string,
+  accessToken: string,
+  preferredSheets?: { vesselsSheetName?: string; requirementsSheetName?: string }
+): Promise<SheetsPullResult> {
+  const spreadsheetId = extractSpreadsheetId(spreadsheetUrlOrId);
+  if (!spreadsheetId) {
     return {
       ok: false,
       reason: 'invalid_url',
-      message: 'La URL de Apps Script no es válida (debe iniciar con https://script.google.com/macros/s/...).',
+      message:
+        'Pega el enlace normal de tu hoja de Google Sheets (por ejemplo: https://docs.google.com/spreadsheets/d/.../edit).',
     };
   }
 
   try {
-    const response = await fetch(buildApiGetUrl(scriptUrl, 'getAll'), {
-      method: 'GET',
-      redirect: 'follow',
-    });
+    const meta = await fetchSpreadsheetMetadata(spreadsheetId, accessToken);
+    const vesselsSheetName =
+      preferredSheets?.vesselsSheetName && meta.sheetNames.includes(preferredSheets.vesselsSheetName)
+        ? preferredSheets.vesselsSheetName
+        : meta.suggestedVesselsSheet;
 
-    const text = await response.text();
-    const trimmed = text.trim();
+    const requirementsSheetName =
+      preferredSheets?.requirementsSheetName &&
+      meta.sheetNames.includes(preferredSheets.requirementsSheetName)
+        ? preferredSheets.requirementsSheetName
+        : meta.suggestedRequirementsSheet;
 
-    if (trimmed.startsWith('<') || trimmed.toLowerCase().startsWith('<!doctype')) {
-      return {
-        ok: false,
-        reason: 'needs_bridge',
-        message:
-          'El Apps Script actual devuelve HTML en lugar de JSON. Agrega el módulo ApiBridgeISS.gs y publica una nueva versión para activar el enlace bidireccional.',
-      };
-    }
+    const [vesselValues, reqValues] = await Promise.all([
+      vesselsSheetName ? fetchSheetValues(spreadsheetId, vesselsSheetName, accessToken) : Promise.resolve([]),
+      requirementsSheetName && requirementsSheetName !== vesselsSheetName
+        ? fetchSheetValues(spreadsheetId, requirementsSheetName, accessToken)
+        : Promise.resolve([]),
+    ]);
 
-    const parsed = JSON.parse(trimmed) as {
-      ok?: boolean;
-      error?: string;
-      serverTime?: string;
-      barcos?: Record<string, unknown>[];
-      pendientes?: Record<string, unknown>[];
-      finanzas?: { servicios?: FinanceService[]; movimientos?: FinanceMovement[] } | null;
-      combustible?: {
-        vehicles?: FleetVehicle[];
-        trips?: VehicleTrip[];
-        fills?: FuelFill[];
-      } | null;
-    };
+    const vessels = parseVesselsFromSheetValues(vesselValues);
+    const requirements = parseRequirementsFromSheetValues(reqValues);
 
-    if (!parsed.ok) {
-      return {
-        ok: false,
-        reason: 'error',
-        message: parsed.error || 'Google Sheets devolvió un error al consultar datos.',
-      };
-    }
-
-    const vessels = Array.isArray(parsed.barcos)
-      ? parsed.barcos.map((b, idx) => mapSheetBarcoToVessel(b, idx))
-      : [];
-    const requirements = Array.isArray(parsed.pendientes)
-      ? parsed.pendientes.map((p, idx) => mapSheetPendienteToRequirement(p, idx))
-      : [];
-
-    const result: SheetsPullSuccess = {
+    return {
       ok: true,
+      spreadsheetId,
+      spreadsheetTitle: meta.title,
+      availableSheets: meta.sheetNames,
+      vesselsSheetName,
+      requirementsSheetName,
       vessels,
       requirements,
-      serverTime: parsed.serverTime || new Date().toISOString(),
+      serverTime: new Date().toISOString(),
     };
-
-    if (parsed.finanzas && Array.isArray(parsed.finanzas.servicios)) {
-      result.financeServices = parsed.finanzas.servicios;
-    }
-    if (parsed.finanzas && Array.isArray(parsed.finanzas.movimientos)) {
-      result.financeMovements = parsed.finanzas.movimientos;
-    }
-    if (parsed.combustible && Array.isArray(parsed.combustible.vehicles)) {
-      result.vehicles = parsed.combustible.vehicles;
-    }
-    if (parsed.combustible && Array.isArray(parsed.combustible.trips)) {
-      result.vehicleTrips = parsed.combustible.trips;
-    }
-    if (parsed.combustible && Array.isArray(parsed.combustible.fills)) {
-      result.fuelFills = parsed.combustible.fills;
-    }
-
-    return result;
   } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (status === 401) {
+      return {
+        ok: false,
+        reason: 'unauthorized',
+        message: 'Tu sesión de Google expiró. Vuelve a iniciar sesión para reconectar con Google Sheets.',
+      };
+    }
+    if (status === 403) {
+      return {
+        ok: false,
+        reason: 'forbidden',
+        message:
+          'Tu cuenta de Google no tiene permiso para ver esta hoja de cálculo. Verifica que estés usando la cuenta propietaria o con acceso de editor.',
+      };
+    }
+    if (status === 404) {
+      return {
+        ok: false,
+        reason: 'not_found',
+        message:
+          'No se encontró la hoja de cálculo. Revisa que el enlace de Google Sheets esté completo y correcto.',
+      };
+    }
     return {
       ok: false,
       reason: 'network',
       message:
         err instanceof Error
-          ? `No se pudo conectar con Google Sheets (${err.message}). Verifica que la implementación web tenga acceso "Cualquier usuario".`
-          : 'Error de red al conectar con Google Sheets.',
+          ? `No se pudo leer la hoja de Google Sheets: ${err.message}`
+          : 'Error de conexión al leer Google Sheets.',
     };
   }
 }
 
-export async function pushToGoogleSheets(
-  scriptUrl: string,
-  action: SheetsWriteAction,
-  payload: Record<string, unknown>
-): Promise<SheetsPushResult> {
-  if (!isValidAppsScriptUrl(scriptUrl)) {
-    return {
-      ok: false,
-      message: 'URL de Apps Script no configurada.',
-    };
+async function batchUpdateCells(
+  spreadsheetId: string,
+  sheetName: string,
+  rowNumber: number,
+  cellUpdates: Array<{ colIndex: number; value: string | boolean }>,
+  accessToken: string
+): Promise<void> {
+  const escaped = escapeSheetTitle(sheetName);
+  const data = cellUpdates.map(({ colIndex, value }) => ({
+    range: `${escaped}!${columnIndexToLetter(colIndex)}${rowNumber}`,
+    values: [[value]],
+  }));
+
+  const res = await fetch(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        valueInputOption: 'USER_ENTERED',
+        data,
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    const msg = errBody?.error?.message || `HTTP ${res.status}`;
+    const error = new Error(msg) as Error & { status?: number };
+    error.status = res.status;
+    throw error;
+  }
+}
+
+export async function upsertVesselInGoogleSheets(
+  spreadsheetId: string,
+  sheetName: string,
+  vessel: Vessel,
+  accessToken: string
+): Promise<SheetsWriteResult> {
+  if (!spreadsheetId || !sheetName) {
+    return { ok: false, message: 'No hay una pestaña de buques configurada en Google Sheets.' };
   }
 
   try {
-    // Use text/plain to avoid CORS preflight (OPTIONS) which Google Apps Script does not support
-    const response = await fetch(scriptUrl.trim(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-      },
-      redirect: 'follow',
-      body: JSON.stringify({ action, ...payload }),
-    });
+    const values = await fetchSheetValues(spreadsheetId, sheetName, accessToken);
+    const layout = detectVesselSheetLayout(values);
+    const cols = layout.columns;
 
-    const text = await response.text();
-    const trimmed = text.trim();
+    let targetRow = vessel.sheetRow && vessel.sheetRow >= layout.dataStartRow ? vessel.sheetRow : 0;
 
-    if (trimmed.startsWith('<') || trimmed.toLowerCase().startsWith('<!doctype')) {
-      return {
-        ok: false,
-        needsBridge: true,
-        message: 'Agrega ApiBridgeISS.gs en Apps Script y publica una nueva versión para guardar cambios en Google Sheets.',
-      };
+    if (!targetRow) {
+      const targetBuque = vessel.buque.trim().toUpperCase();
+      const targetJob = vessel.job.trim().toUpperCase();
+      for (let i = layout.headerRowIndex + 1; i < values.length; i++) {
+        const row = values[i] || [];
+        const rowBuque = cols.buque !== undefined ? String(row[cols.buque] ?? '').trim().toUpperCase() : '';
+        const rowJob = cols.job !== undefined ? String(row[cols.job] ?? '').trim().toUpperCase() : '';
+        if ((targetJob && !targetJob.startsWith('ROW-') && rowJob === targetJob) || (targetBuque && rowBuque === targetBuque)) {
+          targetRow = i + 1;
+          break;
+        }
+      }
     }
 
-    const parsed = JSON.parse(trimmed) as { ok?: boolean; row?: number; error?: string };
-    if (!parsed.ok) {
-      return {
-        ok: false,
-        message: parsed.error || 'Google Sheets rechazó la actualización.',
-      };
+    if (!targetRow) {
+      targetRow = Math.max(values.length + 1, layout.dataStartRow);
     }
+
+    const fieldMap: Partial<Record<VesselFieldKey, string | boolean>> = {
+      buque: vessel.buque,
+      puerto: vessel.puerto,
+      terminal: vessel.terminal,
+      estatus: vessel.estatus.toUpperCase(),
+      tipoAG: vessel.division,
+      trb: vessel.grt,
+      imo: vessel.imo,
+      loa: vessel.loa,
+      beam: vessel.beam,
+      job: vessel.job,
+      daDesk: vessel.daDesk,
+      operacion: vessel.operacion,
+      producto: vessel.cantidad,
+      eta: vessel.eta,
+      etb: vessel.etb,
+      etd: vessel.etd,
+      anticipo: vessel.anticipo,
+      sistema: vessel.sistemaActualizado,
+      bitacora: vessel.bitacora,
+    };
+
+    const updates: Array<{ colIndex: number; value: string | boolean }> = [];
+    for (const [key, val] of Object.entries(fieldMap) as Array<[VesselFieldKey, string | boolean]>) {
+      const colIndex = cols[key];
+      if (colIndex !== undefined) {
+        updates.push({ colIndex, value: val });
+      }
+    }
+
+    await batchUpdateCells(spreadsheetId, sheetName, targetRow, updates, accessToken);
 
     return {
       ok: true,
-      row: parsed.row,
-      message: parsed.row
-        ? `Sincronizado en Google Sheets (fila ${parsed.row}).`
-        : 'Sincronizado en Google Sheets.',
+      row: targetRow,
+      message: `Buque guardado en "${sheetName}" (fila ${targetRow}).`,
     };
   } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (status === 401) {
+      return {
+        ok: false,
+        unauthorized: true,
+        message: 'Tu sesión de Google expiró. Inicia sesión nuevamente para guardar en Sheets.',
+      };
+    }
     return {
       ok: false,
       message:
         err instanceof Error
-          ? `Error al enviar a Google Sheets: ${err.message}`
-          : 'Error de conexión al guardar en Google Sheets.',
+          ? `No se pudo guardar en Google Sheets: ${err.message}`
+          : 'Error al guardar en Google Sheets.',
+    };
+  }
+}
+
+export async function upsertRequirementInGoogleSheets(
+  spreadsheetId: string,
+  sheetName: string,
+  req: Requirement,
+  accessToken: string
+): Promise<SheetsWriteResult> {
+  if (!spreadsheetId || !sheetName) {
+    return { ok: false, message: 'No hay una pestaña de requerimientos configurada en Google Sheets.' };
+  }
+
+  try {
+    const values = await fetchSheetValues(spreadsheetId, sheetName, accessToken);
+    const layout = detectRequirementSheetLayout(values);
+    const cols = layout.columns;
+
+    let targetRow = req.sheetRow && req.sheetRow >= layout.dataStartRow ? req.sheetRow : 0;
+
+    if (!targetRow) {
+      const targetAsunto = req.asunto.trim().toUpperCase();
+      for (let i = layout.headerRowIndex + 1; i < values.length; i++) {
+        const row = values[i] || [];
+        const rowAsunto =
+          cols.asunto !== undefined ? String(row[cols.asunto] ?? '').trim().toUpperCase() : '';
+        if (targetAsunto && rowAsunto === targetAsunto) {
+          targetRow = i + 1;
+          break;
+        }
+      }
+    }
+
+    if (!targetRow) {
+      // Find first empty row after header (matching original Sheet behavior)
+      for (let i = layout.headerRowIndex + 1; i < values.length; i++) {
+        const row = values[i] || [];
+        const hasAsunto = cols.asunto !== undefined && String(row[cols.asunto] ?? '').trim() !== '';
+        const hasReq =
+          cols.requerimiento !== undefined && String(row[cols.requerimiento] ?? '').trim() !== '';
+        if (!hasAsunto && !hasReq) {
+          targetRow = i + 1;
+          break;
+        }
+      }
+    }
+
+    if (!targetRow) {
+      targetRow = Math.max(values.length + 1, layout.dataStartRow);
+    }
+
+    const fieldMap: Partial<Record<ReqFieldKey, string>> = {
+      status: req.estatus.toUpperCase(),
+      fechaRecep: req.fecha,
+      fechaFin: req.fechaFin,
+      tiempoResp: req.tiempoRespuesta,
+      tipo: req.tipo.toUpperCase(),
+      asunto: req.asunto.toUpperCase(),
+      requerimiento: req.requerimiento.toUpperCase(),
+      observacion: req.observaciones,
+      usuario: req.usuario,
+      buque: req.buque,
+      puerto: req.puerto,
+    };
+
+    const updates: Array<{ colIndex: number; value: string | boolean }> = [];
+    for (const [key, val] of Object.entries(fieldMap) as Array<[ReqFieldKey, string]>) {
+      const colIndex = cols[key];
+      if (colIndex !== undefined) {
+        updates.push({ colIndex, value: val });
+      }
+    }
+
+    await batchUpdateCells(spreadsheetId, sheetName, targetRow, updates, accessToken);
+
+    return {
+      ok: true,
+      row: targetRow,
+      message: `Requerimiento guardado en "${sheetName}" (fila ${targetRow}).`,
+    };
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (status === 401) {
+      return {
+        ok: false,
+        unauthorized: true,
+        message: 'Tu sesión de Google expiró. Inicia sesión nuevamente para guardar en Sheets.',
+      };
+    }
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? `No se pudo guardar en Google Sheets: ${err.message}`
+          : 'Error al guardar en Google Sheets.',
     };
   }
 }

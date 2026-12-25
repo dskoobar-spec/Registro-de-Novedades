@@ -5,11 +5,13 @@ import type {
   SiteContentConfig,
 } from '../types/iss.ts';
 
-export const DEFAULT_APPS_SCRIPT_URL =
-  'https://script.google.com/macros/s/AKfycbzIJe8yr58bNT33ekb3Q8gk2v4Jx49kEY5FbUcHxKC13318FOn677_Kw5VWg97ESJQUdQ/exec';
-
 export const DEFAULT_SHEETS_CONFIG: SheetsSyncConfig = {
-  scriptUrl: DEFAULT_APPS_SCRIPT_URL,
+  spreadsheetUrl: '',
+  spreadsheetId: '',
+  spreadsheetTitle: '',
+  vesselsSheetName: '',
+  requirementsSheetName: '',
+  availableSheets: [],
   autoSync: true,
   lastSyncAt: '',
   lastSyncStatus: 'idle',

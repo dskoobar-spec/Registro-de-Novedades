@@ -38,6 +38,7 @@ export interface Vessel {
   sistemaActualizado: boolean;
   bitacora: string; // newline separated "[dd-MMM-yyyy HH:mm] ..."
   sheetRow?: number;
+  pendingSheetsSync?: boolean;
 }
 
 export interface CharterTimingSummary {
@@ -73,6 +74,7 @@ export interface Requirement {
   fechaFin: string;
   tiempoRespuesta: string;
   sheetRow?: number;
+  pendingSheetsSync?: boolean;
 }
 
 export type CurrencyCode = 'USD' | 'MXN';
@@ -227,8 +229,18 @@ export interface OperatorProfile {
   id: string;
   nombre: string;
   area: string;
+  username: string;
   correo: string;
   activo: boolean;
+  accessKey?: string;
+}
+
+export interface OperatorSession {
+  operatorId: string;
+  nombre: string;
+  area: string;
+  username: string;
+  accessKey: string;
 }
 
 export interface SiteContentConfig {
@@ -258,10 +270,15 @@ export interface SiteContentConfig {
 }
 
 export interface SheetsSyncConfig {
-  scriptUrl: string;
+  spreadsheetUrl: string;
+  spreadsheetId: string;
+  spreadsheetTitle: string;
+  vesselsSheetName: string;
+  requirementsSheetName: string;
+  availableSheets: string[];
   autoSync: boolean;
   lastSyncAt: string;
-  lastSyncStatus: 'idle' | 'synced' | 'needs_bridge' | 'error';
+  lastSyncStatus: 'idle' | 'synced' | 'unauthorized' | 'error';
   lastSyncMessage: string;
 }
 

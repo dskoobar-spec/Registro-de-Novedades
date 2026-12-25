@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import type {
   AgencyDivision,
   AppSection,
@@ -9,6 +9,7 @@ import type {
   FuelFill,
   IssAppState,
   OperatorProfile,
+  OperatorSession,
   Requirement,
   SheetsSyncConfig,
   SiteContentConfig,
@@ -17,18 +18,51 @@ import type {
   Vessel,
 } from './types/iss.ts';
 import {
-  DEFAULT_OPERATORS,
   DEFAULT_SHEETS_CONFIG,
   DEFAULT_SITE_CONTENT,
   SEED_DATA,
 } from './data/seed.ts';
 import { getRolePermissions } from './utils/permissions.ts';
-import { normalizeVesselStatus } from './utils/maritime.ts';
 import {
-  isValidAppsScriptUrl,
+  clearCachedAccessToken,
+  googleSignIn,
+  initAuth,
+  isAdminEmail,
+  logout,
+} from './utils/googleAuth.ts';
+import {
+  extractSpreadsheetId,
   pullFromGoogleSheets,
-  pushToGoogleSheets,
+  upsertRequirementInGoogleSheets,
+  upsertVesselInGoogleSheets,
 } from './utils/sheetsSync.ts';
+import {
+  bulkSyncSheetsPullToFirestore,
+  createOperatorAccount,
+  deleteOperatorAccount,
+  refreshOperationalSnapshot,
+  resetOperatorAccountPasscode,
+  saveFinanceMovementToFirestore,
+  saveFinanceServiceToFirestore,
+  saveFuelFillToFirestore,
+  saveRequirementToFirestore,
+  saveVehicleToFirestore,
+  saveVehicleTripToFirestore,
+  saveVesselToFirestore,
+  saveWorkspaceConfigToFirestore,
+  subscribeFinanceMovementsAdmin,
+  subscribeFinanceServicesAdmin,
+  subscribeFuelFills,
+  subscribeOperatorsAdmin,
+  subscribeRequirements,
+  subscribeVehicles,
+  subscribeVehicleTrips,
+  subscribeVessels,
+  subscribeWorkspaceConfig,
+  toggleOperatorAccountActive,
+  verifyOperatorCredentials,
+  type WriteActorContext,
+} from './utils/firestoreSync.ts';
 import { Navbar } from './components/Navbar.tsx';
 import { HomeView } from './components/HomeView.tsx';
 import { FleetView } from './components/FleetView.tsx';
@@ -41,80 +75,48 @@ import { FinanceView } from './components/FinanceView.tsx';
 import { RoleSwitcherModal } from './components/RoleSwitcherModal.tsx';
 import { AdminStudioModal, type AdminStudioTab } from './components/AdminStudioModal.tsx';
 import { ShareRequirementsModal } from './components/ShareRequirementsModal.tsx';
+import { GoogleSignInGate } from './components/GoogleSignInGate.tsx';
+import {
+  SheetsWriteConfirmModal,
+  type PendingSheetsWrite,
+} from './components/SheetsWriteConfirmModal.tsx';
 
-const LEGACY_STORAGE_KEY = 'iss_marine_operations_state_v1';
-const STORAGE_KEY = 'iss_marine_operations_state_v2';
-const ROLE_STORAGE_KEY = 'iss_marine_operations_role_v1';
+// Non-secret Admin Google Sheets link preference only (never stores tokens or operator credentials)
+const ADMIN_SHEETS_PREF_KEY = 'iss_marine_admin_sheets_pref_v1';
 
-function loadInitialState(): IssAppState {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      // Preserve custom branding / Sheets URL from v1 while starting with zero demo records
-      const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (legacyRaw) {
-        try {
-          const legacy = JSON.parse(legacyRaw) as Partial<IssAppState>;
-          window.localStorage.removeItem(LEGACY_STORAGE_KEY);
-          return {
-            ...SEED_DATA,
-            siteContent: {
-              ...DEFAULT_SITE_CONTENT,
-              ...(legacy.siteContent || {}),
-              logoImage: legacy.siteContent?.logoImage || DEFAULT_SITE_CONTENT.logoImage,
-            },
-            sheetsConfig: {
-              ...DEFAULT_SHEETS_CONFIG,
-              ...(legacy.sheetsConfig || {}),
-              scriptUrl: legacy.sheetsConfig?.scriptUrl || DEFAULT_SHEETS_CONFIG.scriptUrl,
-            },
-          };
-        } catch {
-          window.localStorage.removeItem(LEGACY_STORAGE_KEY);
-        }
-      }
-      return SEED_DATA;
-    }
-    const parsed = JSON.parse(raw) as Partial<IssAppState>;
-    if (!parsed || !Array.isArray(parsed.vessels) || !Array.isArray(parsed.financeServices)) {
-      return SEED_DATA;
-    }
-    return {
-      vessels: parsed.vessels.map((v) => ({
-        ...v,
-        estatus: normalizeVesselStatus(v.estatus),
-      })),
-      requirements: Array.isArray(parsed.requirements) ? parsed.requirements : [],
-      financeServices: parsed.financeServices,
-      financeMovements: Array.isArray(parsed.financeMovements) ? parsed.financeMovements : [],
-      vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : [],
-      vehicleTrips: Array.isArray(parsed.vehicleTrips) ? parsed.vehicleTrips : [],
-      fuelFills: Array.isArray(parsed.fuelFills) ? parsed.fuelFills : [],
-      siteContent: {
-        ...DEFAULT_SITE_CONTENT,
-        ...(parsed.siteContent || {}),
-        logoImage: parsed.siteContent?.logoImage || DEFAULT_SITE_CONTENT.logoImage,
-      },
-      operators: Array.isArray(parsed.operators) ? parsed.operators : DEFAULT_OPERATORS,
-      sheetsConfig: {
-        ...DEFAULT_SHEETS_CONFIG,
-        ...(parsed.sheetsConfig || {}),
-        scriptUrl: parsed.sheetsConfig?.scriptUrl || DEFAULT_SHEETS_CONFIG.scriptUrl,
-      },
-    };
-  } catch {
-    return SEED_DATA;
-  }
+function sanitizeSheetsConfig(raw?: Partial<SheetsSyncConfig> | null): SheetsSyncConfig {
+  const spreadsheetUrl = typeof raw?.spreadsheetUrl === 'string' ? raw.spreadsheetUrl.trim() : '';
+  const spreadsheetId =
+    extractSpreadsheetId(spreadsheetUrl) ||
+    (typeof raw?.spreadsheetId === 'string' ? raw.spreadsheetId : '');
+  return {
+    spreadsheetUrl,
+    spreadsheetId,
+    spreadsheetTitle: typeof raw?.spreadsheetTitle === 'string' ? raw.spreadsheetTitle : '',
+    vesselsSheetName: typeof raw?.vesselsSheetName === 'string' ? raw.vesselsSheetName : '',
+    requirementsSheetName:
+      typeof raw?.requirementsSheetName === 'string' ? raw.requirementsSheetName : '',
+    availableSheets: Array.isArray(raw?.availableSheets) ? raw.availableSheets : [],
+    autoSync: raw?.autoSync !== undefined ? Boolean(raw.autoSync) : true,
+    lastSyncAt: typeof raw?.lastSyncAt === 'string' ? raw.lastSyncAt : '',
+    lastSyncStatus:
+      raw?.lastSyncStatus === 'synced' ||
+      raw?.lastSyncStatus === 'unauthorized' ||
+      raw?.lastSyncStatus === 'error'
+        ? raw.lastSyncStatus
+        : 'idle',
+    lastSyncMessage: typeof raw?.lastSyncMessage === 'string' ? raw.lastSyncMessage : '',
+  };
 }
 
-function loadInitialRole(): UserRole {
+function loadAdminSheetsPref(): SheetsSyncConfig {
   try {
-    const saved = window.localStorage.getItem(ROLE_STORAGE_KEY);
-    if (saved === 'admin' || saved === 'user' || saved === 'public') return saved;
+    const raw = window.localStorage.getItem(ADMIN_SHEETS_PREF_KEY);
+    if (!raw) return DEFAULT_SHEETS_CONFIG;
+    return sanitizeSheetsConfig(JSON.parse(raw) as Partial<SheetsSyncConfig>);
   } catch {
-    // Ignore storage access errors
+    return DEFAULT_SHEETS_CONFIG;
   }
-  return 'admin';
 }
 
 function formatSyncTimestamp(date: Date): string {
@@ -126,12 +128,33 @@ function formatSyncTimestamp(date: Date): string {
   return `${d}/${m}/${y} ${hh}:${mm}`;
 }
 
+function formatShortTime(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 export default function App() {
-  const [state, setState] = useState<IssAppState>(() => loadInitialState());
-  const [currentRole, setCurrentRole] = useState<UserRole>(() => loadInitialRole());
-  const [activeOperatorId, setActiveOperatorId] = useState<string>(
-    () => state.operators.find((o) => o.activo)?.id || state.operators[0]?.id || ''
-  );
+  // Dual authentication:
+  // 1) Admin signs in with Google (sole account connected to Google Sheets)
+  // 2) Operational users sign in ONLY with Admin-assigned username + passcode (in memory, no Google)
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [adminUser, setAdminUser] = useState<User | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [operatorSession, setOperatorSession] = useState<OperatorSession | null>(null);
+  const [isLoggingInGoogle, setIsLoggingInGoogle] = useState(false);
+  const [isLoggingInOperator, setIsLoggingInOperator] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [syncErrorNotice, setSyncErrorNotice] = useState<string | null>(null);
+
+  const [state, setState] = useState<IssAppState>(() => ({
+    ...SEED_DATA,
+    sheetsConfig: loadAdminSheetsPref(),
+  }));
+
+  // Admin can preview 'user' or 'public' roles; Operators are locked to 'user'
+  const [adminPreviewRole, setAdminPreviewRole] = useState<UserRole>('admin');
+  const [previewOperatorId, setPreviewOperatorId] = useState<string>('');
   const [activeSection, setActiveSection] = useState<AppSection>('inicio');
   const [activeDivision, setActiveDivision] = useState<AgencyDivision>('Charter Agent');
   const [selectedVesselId, setSelectedVesselId] = useState<string | null>(null);
@@ -143,143 +166,579 @@ export default function App() {
   const [reqInitialSearch, setReqInitialSearch] = useState('');
   const [financePrefillVessel, setFinancePrefillVessel] = useState<Vessel | null>(null);
   const [isSyncingSheets, setIsSyncingSheets] = useState(false);
+  const [isRefreshingLive, setIsRefreshingLive] = useState(false);
+  const [lastLiveRefreshAt, setLastLiveRefreshAt] = useState<string>('');
+
+  // Mandatory user confirmation dialog before mutating Google Sheets (Admin only)
+  const [pendingSheetsWrite, setPendingSheetsWrite] = useState<PendingSheetsWrite | null>(null);
+  const [isWritingSheets, setIsWritingSheets] = useState(false);
+
+  const isAdminAccount = Boolean(adminUser && isAdminEmail(adminUser.email));
+  const isAuthenticated = isAdminAccount || Boolean(operatorSession);
+  const currentRole: UserRole = isAdminAccount ? adminPreviewRole : 'user';
 
   const sheetsConfigRef = useRef(state.sheetsConfig);
   sheetsConfigRef.current = state.sheetsConfig;
 
+  const siteContentRef = useRef(state.siteContent);
+  siteContentRef.current = state.siteContent;
+
+  const accessTokenRef = useRef(accessToken);
+  accessTokenRef.current = accessToken;
+
   const permissions = useMemo(() => getRolePermissions(currentRole), [currentRole]);
 
-  const activeOperator = useMemo(() => {
+  const previewOperator = useMemo(() => {
     const activeList = state.operators.filter((o) => o.activo);
-    return activeList.find((o) => o.id === activeOperatorId) || activeList[0] || state.operators[0];
-  }, [state.operators, activeOperatorId]);
+    return activeList.find((o) => o.id === previewOperatorId) || activeList[0] || state.operators[0];
+  }, [state.operators, previewOperatorId]);
 
-  const activeOperatorName =
-    currentRole === 'user'
-      ? activeOperator?.nombre || 'Operador ISS'
-      : currentRole === 'admin'
-        ? 'Administrador'
-        : undefined;
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota issues gracefully
+  const activeOperatorName = useMemo(() => {
+    if (!isAdminAccount && operatorSession) {
+      return operatorSession.nombre;
     }
-  }, [state]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(ROLE_STORAGE_KEY, currentRole);
-    } catch {
-      // Ignore storage errors
+    if (currentRole === 'user') {
+      return previewOperator?.nombre || adminUser?.displayName || 'Operador ISS';
     }
-  }, [currentRole]);
+    if (currentRole === 'admin') {
+      return adminUser?.displayName || 'Administrador';
+    }
+    return undefined;
+  }, [isAdminAccount, operatorSession, currentRole, previewOperator, adminUser]);
 
-  // Bidirectional Pull from Google Sheets (Control Marítimo + Registro General + opcionales)
-  const handleSyncFromSheets = useCallback(async (overrideUrl?: string) => {
-    const targetUrl = (overrideUrl ?? sheetsConfigRef.current.scriptUrl).trim();
-    if (!isValidAppsScriptUrl(targetUrl)) return;
+  const pendingSheetsCount = useMemo(
+    () =>
+      state.vessels.filter((v) => v.pendingSheetsSync).length +
+      state.requirements.filter((r) => r.pendingSheetsSync).length,
+    [state.vessels, state.requirements]
+  );
 
-    setIsSyncingSheets(true);
-    try {
-      const res = await pullFromGoogleSheets(targetUrl);
-      const stamp = formatSyncTimestamp(new Date());
-
-      if (res.ok) {
-        setState((prev) => ({
-          ...prev,
-          vessels: res.vessels,
-          requirements: res.requirements,
-          financeServices: Array.isArray(res.financeServices)
-            ? res.financeServices
-            : prev.financeServices,
-          financeMovements: Array.isArray(res.financeMovements)
-            ? res.financeMovements
-            : prev.financeMovements,
-          vehicles: Array.isArray(res.vehicles) ? res.vehicles : prev.vehicles,
-          vehicleTrips: Array.isArray(res.vehicleTrips)
-            ? res.vehicleTrips
-            : prev.vehicleTrips,
-          fuelFills: Array.isArray(res.fuelFills) ? res.fuelFills : prev.fuelFills,
-          sheetsConfig: {
-            ...prev.sheetsConfig,
-            scriptUrl: targetUrl,
-            lastSyncAt: stamp,
-            lastSyncStatus: 'synced',
-            lastSyncMessage: `Sincronizado: ${res.vessels.length} buques en Control Marítimo y ${res.requirements.length} registros en Registro General.`,
-          },
-        }));
-      } else {
-        setState((prev) => ({
-          ...prev,
-          sheetsConfig: {
-            ...prev.sheetsConfig,
-            scriptUrl: targetUrl,
-            lastSyncAt: stamp,
-            lastSyncStatus: res.reason === 'needs_bridge' ? 'needs_bridge' : 'error',
-            lastSyncMessage: res.message,
-          },
-        }));
+  // Build Firestore WriteActorContext based on active session
+  const getWriteActor = useCallback(
+    (pendingSheetsSync = true): WriteActorContext => {
+      if (isAdminAccount) {
+        return {
+          isAdmin: true,
+          updatedBy: activeOperatorName || adminUser?.displayName || 'Administrador',
+          pendingSheetsSync,
+        };
       }
+      return {
+        isAdmin: false,
+        operatorAccessKey: operatorSession?.accessKey,
+        updatedBy: operatorSession?.nombre || 'Operador ISS',
+        pendingSheetsSync,
+      };
+    },
+    [isAdminAccount, activeOperatorName, adminUser, operatorSession]
+  );
+
+  // Guard Admin-only Finance section if non-admin
+  useEffect(() => {
+    if (!isAdminAccount && activeSection === 'finanzas') {
+      setActiveSection('inicio');
+    }
+  }, [isAdminAccount, activeSection]);
+
+  // Listen to Firebase Auth state (strictly for Admin Google Sign-In)
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (signedInUser, token) => {
+        if (!isAdminEmail(signedInUser.email)) {
+          void logout();
+          setAdminUser(null);
+          setAccessToken(null);
+          setAuthNotice(
+            'Solo la cuenta de Administrador puede ingresar con Google. Si eres operador, usa tu usuario y clave en la pestaña Usuario Operativo.'
+          );
+          setIsCheckingAuth(false);
+          return;
+        }
+        setAdminUser(signedInUser);
+        setAccessToken(token);
+        setOperatorSession(null);
+        setAuthNotice(null);
+        setIsCheckingAuth(false);
+      },
+      () => {
+        setAdminUser(null);
+        setAccessToken(null);
+        setIsCheckingAuth(false);
+      }
+    );
+    return unsubscribe;
+  }, []);
+
+  // Load shared workspace branding even on sign-in gate so logo/hero stay up to date
+  useEffect(() => {
+    const unsub = subscribeWorkspaceConfig(
+      (shared) => {
+        if (!shared) return;
+        setState((prev) => ({
+          ...prev,
+          siteContent: {
+            ...DEFAULT_SITE_CONTENT,
+            ...prev.siteContent,
+            ...Object.fromEntries(
+              Object.entries(shared.siteContent || {}).filter(([, val]) => Boolean(val))
+            ),
+            logoImage: shared.siteContent?.logoImage || prev.siteContent.logoImage || DEFAULT_SITE_CONTENT.logoImage,
+          },
+          sheetsConfig: {
+            ...prev.sheetsConfig,
+            spreadsheetTitle: shared.spreadsheetTitle || prev.sheetsConfig.spreadsheetTitle,
+            vesselsSheetName: shared.vesselsSheetName || prev.sheetsConfig.vesselsSheetName,
+            requirementsSheetName:
+              shared.requirementsSheetName || prev.sheetsConfig.requirementsSheetName,
+            lastSyncAt: shared.lastSyncAt || prev.sheetsConfig.lastSyncAt,
+            lastSyncMessage: shared.lastSyncMessage || prev.sheetsConfig.lastSyncMessage,
+          },
+        }));
+      },
+      () => {
+        // Non-blocking on initial unauthenticated branding fetch
+      }
+    );
+    return unsub;
+  }, []);
+
+  // Real-Time Firestore subscriptions for ALL authenticated sessions (Admin + Operators)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    setSyncErrorNotice(null);
+
+    const onSubError = (err: Error) => {
+      console.error('Realtime sync warning:', err.message);
+      setSyncErrorNotice(
+        'Se detectó un problema momentáneo de sincronización. Presiona Actualizar para reintentar.'
+      );
+    };
+
+    const unsubs: Array<() => void> = [
+      subscribeVessels((vessels) => {
+        setState((prev) => ({ ...prev, vessels }));
+        setLastLiveRefreshAt(formatShortTime(new Date()));
+      }, onSubError),
+      subscribeRequirements((requirements) => {
+        setState((prev) => ({ ...prev, requirements }));
+        setLastLiveRefreshAt(formatShortTime(new Date()));
+      }, onSubError),
+      subscribeVehicles((vehicles) => {
+        setState((prev) => ({ ...prev, vehicles }));
+      }, onSubError),
+      subscribeVehicleTrips((vehicleTrips) => {
+        setState((prev) => ({ ...prev, vehicleTrips }));
+      }, onSubError),
+      subscribeFuelFills((fuelFills) => {
+        setState((prev) => ({ ...prev, fuelFills }));
+      }, onSubError),
+    ];
+
+    // Admin-only collections (operators directory & financial ledgers)
+    if (isAdminAccount) {
+      unsubs.push(
+        subscribeOperatorsAdmin((operators) => {
+          setState((prev) => ({ ...prev, operators }));
+        }, onSubError),
+        subscribeFinanceServicesAdmin((financeServices) => {
+          setState((prev) => ({ ...prev, financeServices }));
+        }, onSubError),
+        subscribeFinanceMovementsAdmin((financeMovements) => {
+          setState((prev) => ({ ...prev, financeMovements }));
+        }, onSubError)
+      );
+    } else {
+      // Ensure operator memory state never holds admin-only lists
+      setState((prev) => ({
+        ...prev,
+        operators: [],
+        financeServices: [],
+        financeMovements: [],
+      }));
+    }
+
+    return () => {
+      for (const fn of unsubs) fn();
+    };
+  }, [isAuthenticated, isAdminAccount]);
+
+  // Persist ONLY Admin's non-secret Sheets URL/tab preferences locally
+  useEffect(() => {
+    if (!isAdminAccount) return;
+    try {
+      window.localStorage.setItem(ADMIN_SHEETS_PREF_KEY, JSON.stringify(state.sheetsConfig));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [isAdminAccount, state.sheetsConfig]);
+
+  // Obtain or refresh Admin's in-memory Google Sheets OAuth token on demand
+  const ensureSheetsAccessToken = useCallback(async (): Promise<string | null> => {
+    if (!isAdminAccount) return null;
+    if (accessTokenRef.current) return accessTokenRef.current;
+    try {
+      const result = await googleSignIn();
+      if (!result) return null;
+      if (!isAdminEmail(result.user.email)) {
+        await logout();
+        setAuthNotice('Solo la cuenta de Administrador puede conectar Google Sheets.');
+        return null;
+      }
+      setAdminUser(result.user);
+      setAccessToken(result.accessToken);
+      return result.accessToken;
+    } catch {
+      setState((prev) => ({
+        ...prev,
+        sheetsConfig: {
+          ...prev.sheetsConfig,
+          lastSyncStatus: 'unauthorized',
+          lastSyncMessage:
+            'Autoriza el acceso de Google Sheets en la ventana emergente para sincronizar.',
+        },
+      }));
+      return null;
+    }
+  }, [isAdminAccount]);
+
+  // Direct Pull from Google Sheets API v4 (Admin Only) -> Publishes live to Firestore for ALL Operators
+  const handleSyncFromSheets = useCallback(
+    async (
+      override?: {
+        spreadsheetUrl?: string;
+        vesselsSheetName?: string;
+        requirementsSheetName?: string;
+      },
+      explicitToken?: string
+    ) => {
+      if (!isAdminAccount) return;
+
+      const cfg = sheetsConfigRef.current;
+      const targetUrl = (override?.spreadsheetUrl ?? cfg.spreadsheetUrl).trim();
+      const targetId = extractSpreadsheetId(targetUrl) || cfg.spreadsheetId;
+      if (!targetId) return;
+
+      const tokenToUse = explicitToken ?? (await ensureSheetsAccessToken());
+      if (!tokenToUse) return;
+
+      setIsSyncingSheets(true);
+      try {
+        const res = await pullFromGoogleSheets(targetUrl || targetId, tokenToUse, {
+          vesselsSheetName: override?.vesselsSheetName ?? cfg.vesselsSheetName,
+          requirementsSheetName: override?.requirementsSheetName ?? cfg.requirementsSheetName,
+        });
+        const stamp = formatSyncTimestamp(new Date());
+
+        if (res.ok) {
+          const syncMessage = `Sincronizado y publicado en tiempo real: ${res.vessels.length} buques (${res.vesselsSheetName || 'sin pestaña'}) y ${res.requirements.length} requerimientos (${res.requirementsSheetName || 'sin pestaña'}).`;
+
+          // Publish all pulled rows into Firestore so all operational users receive them immediately
+          await bulkSyncSheetsPullToFirestore(
+            res.vessels,
+            res.requirements,
+            adminUser?.displayName || 'Administrador'
+          );
+
+          await saveWorkspaceConfigToFirestore(siteContentRef.current, {
+            spreadsheetTitle: res.spreadsheetTitle,
+            vesselsSheetName: res.vesselsSheetName,
+            requirementsSheetName: res.requirementsSheetName,
+            lastSyncAt: stamp,
+            lastSyncMessage: syncMessage,
+          });
+
+          setState((prev) => ({
+            ...prev,
+            sheetsConfig: {
+              ...prev.sheetsConfig,
+              spreadsheetUrl: targetUrl || prev.sheetsConfig.spreadsheetUrl,
+              spreadsheetId: res.spreadsheetId,
+              spreadsheetTitle: res.spreadsheetTitle,
+              availableSheets: res.availableSheets,
+              vesselsSheetName: res.vesselsSheetName,
+              requirementsSheetName: res.requirementsSheetName,
+              lastSyncAt: stamp,
+              lastSyncStatus: 'synced',
+              lastSyncMessage: syncMessage,
+            },
+          }));
+        } else if (res.reason === 'unauthorized') {
+          clearCachedAccessToken();
+          setAccessToken(null);
+          setState((prev) => ({
+            ...prev,
+            sheetsConfig: {
+              ...prev.sheetsConfig,
+              lastSyncAt: stamp,
+              lastSyncStatus: 'unauthorized',
+              lastSyncMessage:
+                'Tu permiso temporal de Google Sheets expiró. Vuelve a pulsar «Traer de Sheets» para renovarlo.',
+            },
+          }));
+        } else {
+          setState((prev) => ({
+            ...prev,
+            sheetsConfig: {
+              ...prev.sheetsConfig,
+              spreadsheetUrl: targetUrl || prev.sheetsConfig.spreadsheetUrl,
+              spreadsheetId: targetId,
+              lastSyncAt: stamp,
+              lastSyncStatus: 'error',
+              lastSyncMessage: res.message,
+            },
+          }));
+        }
+      } catch (err) {
+        console.error('Error publishing Sheets pull to Firestore:', err);
+        setState((prev) => ({
+          ...prev,
+          sheetsConfig: {
+            ...prev.sheetsConfig,
+            lastSyncStatus: 'error',
+            lastSyncMessage:
+              'Se leyó Google Sheets pero no se pudo publicar en la base compartida. Intenta nuevamente.',
+          },
+        }));
+      } finally {
+        setIsSyncingSheets(false);
+      }
+    },
+    [isAdminAccount, ensureSheetsAccessToken, adminUser]
+  );
+
+  // Admin Login with Google
+  const handleAdminGoogleLogin = async () => {
+    setIsLoggingInGoogle(true);
+    setAuthNotice(null);
+    try {
+      const result = await googleSignIn();
+      if (!result) return;
+      if (!isAdminEmail(result.user.email)) {
+        await logout();
+        setAdminUser(null);
+        setAccessToken(null);
+        setAuthNotice(
+          'Solo la cuenta de Administrador puede ingresar con Google. Si eres operador, usa tu usuario y clave en la pestaña Usuario Operativo.'
+        );
+        return;
+      }
+      setAdminUser(result.user);
+      setAccessToken(result.accessToken);
+      setOperatorSession(null);
+      setAdminPreviewRole('admin');
+      if (sheetsConfigRef.current.autoSync && sheetsConfigRef.current.spreadsheetId) {
+        void handleSyncFromSheets(undefined, result.accessToken);
+      }
+    } catch (err) {
+      console.error('Admin Google login failed:', err);
+      setAuthNotice(
+        'El inicio de sesión con Google se canceló o fue bloqueado. Permite ventanas emergentes e inténtalo de nuevo.'
+      );
     } finally {
-      setIsSyncingSheets(false);
+      setIsLoggingInGoogle(false);
+    }
+  };
+
+  // Operator Login with Admin-assigned Username & Passcode (No Google / No Sheets)
+  const handleOperatorLogin = async (username: string, passcode: string) => {
+    setIsLoggingInOperator(true);
+    setAuthNotice(null);
+    try {
+      const session = await verifyOperatorCredentials(username, passcode);
+      setOperatorSession(session);
+      setActiveSection('inicio');
+      setLastLiveRefreshAt(formatShortTime(new Date()));
+    } finally {
+      setIsLoggingInOperator(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAdminStudioOpen(false);
+    setRoleModalOpen(false);
+    setSelectedVesselId(null);
+    if (isAdminAccount) {
+      await logout();
+      setAdminUser(null);
+      setAccessToken(null);
+    }
+    setOperatorSession(null);
+    setAuthNotice(null);
+    setSyncErrorNotice(null);
+  };
+
+  // Manual "Actualizar" button for Operators (re-fetches live Firestore snapshot without Google)
+  const handleRefreshLive = useCallback(async () => {
+    setIsRefreshingLive(true);
+    setSyncErrorNotice(null);
+    try {
+      const fresh = await refreshOperationalSnapshot();
+      setState((prev) => ({
+        ...prev,
+        vessels: fresh.vessels,
+        requirements: fresh.requirements,
+      }));
+      setLastLiveRefreshAt(formatShortTime(new Date()));
+    } catch (err) {
+      console.error('Manual live refresh failed:', err);
+      setSyncErrorNotice('No se pudo actualizar en este momento. Revisa tu conexión e intenta de nuevo.');
+    } finally {
+      setIsRefreshingLive(false);
     }
   }, []);
 
-  // Auto-sync on initial load if configured
-  const didInitialSync = useRef(false);
-  useEffect(() => {
-    if (didInitialSync.current) return;
-    didInitialSync.current = true;
-    if (state.sheetsConfig.autoSync && isValidAppsScriptUrl(state.sheetsConfig.scriptUrl)) {
-      void handleSyncFromSheets();
+  // Admin Push Pending Operational Changes to Google Sheets (always behind SheetsWriteConfirmModal)
+  const handlePushPendingToSheets = useCallback(() => {
+    if (!isAdminAccount) return;
+    const cfg = sheetsConfigRef.current;
+    if (!cfg.spreadsheetId) {
+      setAdminStudioTab('sheets');
+      setAdminStudioOpen(true);
+      return;
     }
-  }, [handleSyncFromSheets, state.sheetsConfig.autoSync, state.sheetsConfig.scriptUrl]);
 
-  // Helper to push writes to Google Sheets without blocking UI
-  const dispatchSheetsWrite = useCallback(
-    async (
-      action: Parameters<typeof pushToGoogleSheets>[1],
-      payload: Record<string, unknown>,
-      onRowAssigned?: (row: number) => void
-    ) => {
-      const cfg = sheetsConfigRef.current;
-      if (!cfg.autoSync || !isValidAppsScriptUrl(cfg.scriptUrl)) return;
-      const res = await pushToGoogleSheets(cfg.scriptUrl, action, payload);
-      const stamp = formatSyncTimestamp(new Date());
-      if (res.ok) {
-        if (res.row && onRowAssigned) {
-          onRowAssigned(res.row);
+    const pendingVessels = state.vessels.filter((v) => v.pendingSheetsSync);
+    const pendingReqs = state.requirements.filter((r) => r.pendingSheetsSync);
+    const totalPending = pendingVessels.length + pendingReqs.length;
+    if (totalPending === 0) return;
+
+    const vesselPreview =
+      pendingVessels.length > 0
+        ? pendingVessels
+            .slice(0, 4)
+            .map((v) => v.buque)
+            .join(', ') + (pendingVessels.length > 4 ? ` (+${pendingVessels.length - 4})` : '')
+        : 'Ninguno';
+
+    const reqPreview =
+      pendingReqs.length > 0
+        ? pendingReqs
+            .slice(0, 3)
+            .map((r) => `${r.buque || 'General'}: ${r.asunto.slice(0, 36)}`)
+            .join(' · ') + (pendingReqs.length > 3 ? ` (+${pendingReqs.length - 3})` : '')
+        : 'Ninguno';
+
+    setPendingSheetsWrite({
+      kind: 'batch',
+      actionTitle: `¿Enviar ${totalPending} registro${totalPending === 1 ? '' : 's'} operativo${totalPending === 1 ? '' : 's'} a Google Sheets?`,
+      spreadsheetTitle: cfg.spreadsheetTitle || 'Google Sheets',
+      sheetName:
+        [cfg.vesselsSheetName, cfg.requirementsSheetName].filter(Boolean).join(' / ') ||
+        'Hojas vinculadas',
+      targetRowLabel: `${totalPending} cambio${totalPending === 1 ? '' : 's'} pendiente${totalPending === 1 ? '' : 's'}`,
+      confirmLabel: `Confirmar y enviar (${totalPending})`,
+      summaryRows: [
+        { label: `Buques pendientes (${pendingVessels.length})`, value: vesselPreview },
+        { label: `Requerimientos pendientes (${pendingReqs.length})`, value: reqPreview },
+        {
+          label: 'Efecto',
+          value: 'Actualiza filas existentes o agrega al final en Google Sheets.',
+        },
+      ],
+      onConfirmWrite: async () => {
+        setIsWritingSheets(true);
+        try {
+          const token = await ensureSheetsAccessToken();
+          if (!token) {
+            setPendingSheetsWrite(null);
+            return;
+          }
+
+          let syncedCount = 0;
+          const errors: string[] = [];
+          const actor: WriteActorContext = {
+            isAdmin: true,
+            updatedBy: adminUser?.displayName || 'Administrador',
+            pendingSheetsSync: false,
+          };
+
+          if (cfg.vesselsSheetName) {
+            for (const vessel of pendingVessels) {
+              const res = await upsertVesselInGoogleSheets(
+                cfg.spreadsheetId,
+                cfg.vesselsSheetName,
+                vessel,
+                token
+              );
+              if (res.unauthorized) {
+                clearCachedAccessToken();
+                setAccessToken(null);
+                errors.push('Permiso de Google Sheets expirado. Reintenta para renovar sesión.');
+                break;
+              }
+              if (res.ok) {
+                syncedCount += 1;
+                await saveVesselToFirestore(
+                  { ...vessel, sheetRow: res.row ?? vessel.sheetRow, pendingSheetsSync: false },
+                  actor
+                );
+              } else {
+                errors.push(`${vessel.buque}: ${res.message}`);
+              }
+            }
+          }
+
+          if (cfg.requirementsSheetName && errors.length === 0) {
+            for (const req of pendingReqs) {
+              const res = await upsertRequirementInGoogleSheets(
+                cfg.spreadsheetId,
+                cfg.requirementsSheetName,
+                req,
+                token
+              );
+              if (res.unauthorized) {
+                clearCachedAccessToken();
+                setAccessToken(null);
+                errors.push('Permiso de Google Sheets expirado. Reintenta para renovar sesión.');
+                break;
+              }
+              if (res.ok) {
+                syncedCount += 1;
+                await saveRequirementToFirestore(
+                  { ...req, sheetRow: res.row ?? req.sheetRow, pendingSheetsSync: false },
+                  actor
+                );
+              } else {
+                errors.push(`${req.asunto}: ${res.message}`);
+              }
+            }
+          }
+
+          const stamp = formatSyncTimestamp(new Date());
+          const message =
+            errors.length > 0
+              ? `Se enviaron ${syncedCount} cambios. Detalle: ${errors[0]}`
+              : `Se enviaron ${syncedCount} cambio${syncedCount === 1 ? '' : 's'} a Google Sheets correctamente.`;
+
+          setState((prev) => ({
+            ...prev,
+            sheetsConfig: {
+              ...prev.sheetsConfig,
+              lastSyncAt: stamp,
+              lastSyncStatus: errors.length > 0 ? 'error' : 'synced',
+              lastSyncMessage: message,
+            },
+          }));
+
+          if (errors.length === 0) {
+            await saveWorkspaceConfigToFirestore(siteContentRef.current, {
+              lastSyncAt: stamp,
+              lastSyncMessage: message,
+            });
+          }
+
+          setPendingSheetsWrite(null);
+        } finally {
+          setIsWritingSheets(false);
         }
-        setState((prev) => ({
-          ...prev,
-          sheetsConfig: {
-            ...prev.sheetsConfig,
-            lastSyncAt: stamp,
-            lastSyncStatus: 'synced',
-            lastSyncMessage: res.message,
-          },
-        }));
-      } else if (res.needsBridge) {
-        setState((prev) => ({
-          ...prev,
-          sheetsConfig: {
-            ...prev.sheetsConfig,
-            lastSyncAt: stamp,
-            lastSyncStatus: 'needs_bridge',
-            lastSyncMessage: res.message,
-          },
-        }));
-      }
-    },
-    []
-  );
+      },
+    });
+  }, [isAdminAccount, state.vessels, state.requirements, ensureSheetsAccessToken, adminUser]);
 
   const selectedVessel = state.vessels.find((v) => v.id === selectedVesselId) || null;
 
   const handleNavigate = (section: AppSection, division?: AgencyDivision) => {
+    if (section === 'finanzas' && !isAdminAccount) return;
     if (division) setActiveDivision(division);
     if (section !== 'requerimientos') setReqInitialSearch('');
     setActiveSection(section);
@@ -287,112 +746,265 @@ export default function App() {
   };
 
   const handleOpenAdminStudio = (tab: AdminStudioTab = 'textos') => {
-    if (!permissions.canEditSiteContent) return;
+    if (!isAdminAccount || !permissions.canEditSiteContent) return;
     setAdminStudioTab(tab);
     setAdminStudioOpen(true);
   };
 
   const handleSaveSiteContent = (siteContent: SiteContentConfig) => {
-    if (!permissions.canEditSiteContent) return;
+    if (!isAdminAccount || !permissions.canEditSiteContent) return;
     setState((prev) => ({ ...prev, siteContent }));
+    void saveWorkspaceConfigToFirestore(siteContent).catch((err) => {
+      console.error('Failed to save workspace config:', err);
+    });
   };
 
   const handleSaveSheetsConfig = (sheetsConfig: SheetsSyncConfig) => {
-    if (!permissions.canEditSiteContent) return;
+    if (!isAdminAccount || !permissions.canEditSiteContent) return;
     setState((prev) => ({ ...prev, sheetsConfig }));
   };
 
-  const handleSaveOperators = (operators: OperatorProfile[]) => {
-    if (!permissions.canManageUsers) return;
-    setState((prev) => ({ ...prev, operators }));
-    if (!operators.some((o) => o.id === activeOperatorId && o.activo)) {
-      const firstActive = operators.find((o) => o.activo) || operators[0];
-      if (firstActive) setActiveOperatorId(firstActive.id);
-    }
+  // Real-Time Vessel Save (writes to Firestore immediately so ALL users sync live;
+  // Admin can optionally push directly to Sheets with explicit confirmation)
+  const handleSaveVesselLive = (vessel: Vessel, isNew: boolean) => {
+    const actor = getWriteActor(true);
+    const taggedVessel: Vessel = { ...vessel, pendingSheetsSync: true };
+
+    // Optimistic local feedback + immediate Firestore live broadcast
+    setState((prev) => ({
+      ...prev,
+      vessels: isNew
+        ? [taggedVessel, ...prev.vessels]
+        : prev.vessels.map((v) => (v.id === taggedVessel.id ? taggedVessel : v)),
+    }));
+
+    void saveVesselToFirestore(taggedVessel, actor).catch((err) => {
+      console.error('Failed to save vessel to Firestore:', err);
+      setSyncErrorNotice('No se pudo guardar el cambio del buque. Verifica tu acceso.');
+    });
+
+    // Operators NEVER interact with Google Sheets
+    if (!isAdminAccount) return;
+
+    const cfg = sheetsConfigRef.current;
+    if (!cfg.spreadsheetId || !cfg.vesselsSheetName || !accessTokenRef.current) return;
+
+    setPendingSheetsWrite({
+      kind: 'vessel',
+      actionTitle: isNew
+        ? `¿Guardar también el buque «${vessel.buque}» en Google Sheets?`
+        : `¿Actualizar también el buque «${vessel.buque}» en Google Sheets?`,
+      spreadsheetTitle: cfg.spreadsheetTitle || 'Google Sheets',
+      sheetName: cfg.vesselsSheetName,
+      targetRowLabel: vessel.sheetRow ? `Fila ${vessel.sheetRow}` : 'Nueva fila disponible',
+      summaryRows: [
+        { label: 'Buque', value: vessel.buque },
+        { label: 'División', value: vessel.division },
+        { label: 'Puerto / Terminal', value: `${vessel.puerto} · ${vessel.terminal}` },
+        { label: 'Estatus', value: vessel.estatus },
+        { label: 'ETA / ETB / ETD', value: `${vessel.eta} / ${vessel.etb} / ${vessel.etd}` },
+      ],
+      onLocalOnly: () => {
+        setPendingSheetsWrite(null);
+      },
+      onConfirmWrite: async () => {
+        setIsWritingSheets(true);
+        try {
+          const token = await ensureSheetsAccessToken();
+          if (!token) {
+            setPendingSheetsWrite(null);
+            return;
+          }
+          const res = await upsertVesselInGoogleSheets(
+            cfg.spreadsheetId,
+            cfg.vesselsSheetName,
+            vessel,
+            token
+          );
+          const stamp = formatSyncTimestamp(new Date());
+          if (res.unauthorized) {
+            clearCachedAccessToken();
+            setAccessToken(null);
+            setPendingSheetsWrite(null);
+            return;
+          }
+          if (res.ok) {
+            await saveVesselToFirestore(
+              { ...vessel, sheetRow: res.row ?? vessel.sheetRow, pendingSheetsSync: false },
+              { ...actor, pendingSheetsSync: false }
+            );
+            setState((prev) => ({
+              ...prev,
+              sheetsConfig: {
+                ...prev.sheetsConfig,
+                lastSyncAt: stamp,
+                lastSyncStatus: 'synced',
+                lastSyncMessage: res.message,
+              },
+            }));
+          } else {
+            setState((prev) => ({
+              ...prev,
+              sheetsConfig: {
+                ...prev.sheetsConfig,
+                lastSyncAt: stamp,
+                lastSyncStatus: 'error',
+                lastSyncMessage: res.message,
+              },
+            }));
+          }
+          setPendingSheetsWrite(null);
+        } finally {
+          setIsWritingSheets(false);
+        }
+      },
+    });
+  };
+
+  // Real-Time Requirement Save (writes to Firestore immediately so ALL users sync live)
+  const handleSaveRequirementLive = (req: Requirement, isNew: boolean, onAfter?: () => void) => {
+    const actor = getWriteActor(true);
+    const taggedReq: Requirement = { ...req, pendingSheetsSync: true };
+
+    setState((prev) => ({
+      ...prev,
+      requirements: isNew
+        ? [taggedReq, ...prev.requirements]
+        : prev.requirements.map((r) => (r.id === taggedReq.id ? taggedReq : r)),
+    }));
+    onAfter?.();
+
+    void saveRequirementToFirestore(taggedReq, actor).catch((err) => {
+      console.error('Failed to save requirement to Firestore:', err);
+      setSyncErrorNotice('No se pudo guardar el requerimiento. Verifica tu acceso.');
+    });
+
+    // Operators NEVER interact with Google Sheets
+    if (!isAdminAccount) return;
+
+    const cfg = sheetsConfigRef.current;
+    if (!cfg.spreadsheetId || !cfg.requirementsSheetName || !accessTokenRef.current) return;
+
+    setPendingSheetsWrite({
+      kind: 'requirement',
+      actionTitle: isNew
+        ? '¿Registrar también este requerimiento en Google Sheets?'
+        : '¿Actualizar también este requerimiento en Google Sheets?',
+      spreadsheetTitle: cfg.spreadsheetTitle || 'Google Sheets',
+      sheetName: cfg.requirementsSheetName,
+      targetRowLabel: req.sheetRow ? `Fila ${req.sheetRow}` : 'Primera fila libre',
+      summaryRows: [
+        { label: 'Tipo', value: req.tipo },
+        { label: 'Buque / Puerto', value: `${req.buque} · ${req.puerto}` },
+        { label: 'Asunto', value: req.asunto },
+        { label: 'Estatus', value: req.estatus },
+        {
+          label: 'Requerimiento',
+          value:
+            req.requerimiento.length > 140
+              ? `${req.requerimiento.slice(0, 140)}…`
+              : req.requerimiento,
+        },
+      ],
+      onLocalOnly: () => {
+        setPendingSheetsWrite(null);
+      },
+      onConfirmWrite: async () => {
+        setIsWritingSheets(true);
+        try {
+          const token = await ensureSheetsAccessToken();
+          if (!token) {
+            setPendingSheetsWrite(null);
+            return;
+          }
+          const res = await upsertRequirementInGoogleSheets(
+            cfg.spreadsheetId,
+            cfg.requirementsSheetName,
+            req,
+            token
+          );
+          const stamp = formatSyncTimestamp(new Date());
+          if (res.unauthorized) {
+            clearCachedAccessToken();
+            setAccessToken(null);
+            setPendingSheetsWrite(null);
+            return;
+          }
+          if (res.ok) {
+            await saveRequirementToFirestore(
+              { ...req, sheetRow: res.row ?? req.sheetRow, pendingSheetsSync: false },
+              { ...actor, pendingSheetsSync: false }
+            );
+            setState((prev) => ({
+              ...prev,
+              sheetsConfig: {
+                ...prev.sheetsConfig,
+                lastSyncAt: stamp,
+                lastSyncStatus: 'synced',
+                lastSyncMessage: res.message,
+              },
+            }));
+          } else {
+            setState((prev) => ({
+              ...prev,
+              sheetsConfig: {
+                ...prev.sheetsConfig,
+                lastSyncAt: stamp,
+                lastSyncStatus: 'error',
+                lastSyncMessage: res.message,
+              },
+            }));
+          }
+          setPendingSheetsWrite(null);
+        } finally {
+          setIsWritingSheets(false);
+        }
+      },
+    });
   };
 
   const handleUpdateVessel = (updated: Vessel) => {
     if (!permissions.canEditBitacora) return;
-    setState((prev) => ({
-      ...prev,
-      vessels: prev.vessels.map((v) => (v.id === updated.id ? updated : v)),
-    }));
-    void dispatchSheetsWrite('upsertVessel', { vessel: updated }, (row) => {
-      setState((prev) => ({
-        ...prev,
-        vessels: prev.vessels.map((v) =>
-          v.id === updated.id ? { ...v, sheetRow: row } : v
-        ),
-      }));
-    });
+    handleSaveVesselLive(updated, false);
   };
 
   const handleAddVessel = (vessel: Vessel) => {
     if (!permissions.canCreateVessel) return;
-    setState((prev) => ({
-      ...prev,
-      vessels: [vessel, ...prev.vessels],
-    }));
-    void dispatchSheetsWrite('upsertVessel', { vessel }, (row) => {
-      setState((prev) => ({
-        ...prev,
-        vessels: prev.vessels.map((v) =>
-          v.id === vessel.id ? { ...v, sheetRow: row } : v
-        ),
-      }));
-    });
+    handleSaveVesselLive(vessel, true);
   };
 
   const handleAddRequirement = (req: Requirement) => {
     if (!permissions.canManageRequirements) return;
-    setState((prev) => ({
-      ...prev,
-      requirements: [req, ...prev.requirements],
-    }));
-    void dispatchSheetsWrite('upsertRequirement', { requirement: req }, (row) => {
-      setState((prev) => ({
-        ...prev,
-        requirements: prev.requirements.map((r) =>
-          r.id === req.id ? { ...r, sheetRow: row } : r
-        ),
-      }));
-    });
+    handleSaveRequirementLive(req, true);
   };
 
   const handleUpdateRequirement = (req: Requirement) => {
     if (!permissions.canManageRequirements) return;
-    setState((prev) => ({
-      ...prev,
-      requirements: prev.requirements.map((r) => (r.id === req.id ? req : r)),
-    }));
-    void dispatchSheetsWrite('upsertRequirement', { requirement: req }, (row) => {
-      setState((prev) => ({
-        ...prev,
-        requirements: prev.requirements.map((r) =>
-          r.id === req.id ? { ...r, sheetRow: row } : r
-        ),
-      }));
-    });
+    handleSaveRequirementLive(req, false);
   };
 
   const handleSaveService = (service: FinanceService, isEdit: boolean) => {
-    if (!permissions.canEditFinance) return;
+    if (!isAdminAccount || !permissions.canEditFinance) return;
     setState((prev) => ({
       ...prev,
       financeServices: isEdit
         ? prev.financeServices.map((s) => (s.id === service.id ? service : s))
         : [service, ...prev.financeServices],
     }));
-    void dispatchSheetsWrite('saveFinanceService', { service, isEdit });
+    void saveFinanceServiceToFirestore(service).catch((err) => {
+      console.error('Failed to save finance service:', err);
+    });
   };
 
   const handleAddMovement = (movement: FinanceMovement) => {
-    if (!permissions.canEditFinance) return;
+    if (!isAdminAccount || !permissions.canEditFinance) return;
     setState((prev) => ({
       ...prev,
       financeMovements: [movement, ...prev.financeMovements],
     }));
-    void dispatchSheetsWrite('addFinanceMovement', { movement });
+    void saveFinanceMovementToFirestore(movement).catch((err) => {
+      console.error('Failed to save finance movement:', err);
+    });
   };
 
   const handleAnnulMovement = (
@@ -401,91 +1013,101 @@ export default function App() {
     isInitial: boolean,
     reason: string
   ) => {
-    if (!permissions.canEditFinance) return;
-    setState((prev) => {
-      if (isInitial) {
-        return {
-          ...prev,
-          financeServices: prev.financeServices.map((s) =>
-            s.id === serviceId
-              ? {
-                  ...s,
-                  estadoAnticipoInicial: 'ANULADO',
-                  notaAnticipoInicial: `Anulado: ${reason}`,
-                }
-              : s
-          ),
-        };
-      }
-      return {
-        ...prev,
-        financeMovements: prev.financeMovements.map((m) =>
-          m.id === movementId
-            ? {
-                ...m,
-                estado: 'ANULADO',
-                observaciones: [m.observaciones, `Anulado: ${reason}`].filter(Boolean).join(' · '),
-              }
-            : m
-        ),
+    if (!isAdminAccount || !permissions.canEditFinance) return;
+    if (isInitial) {
+      const target = state.financeServices.find((s) => s.id === serviceId);
+      if (!target) return;
+      const updated: FinanceService = {
+        ...target,
+        estadoAnticipoInicial: 'ANULADO',
+        notaAnticipoInicial: `Anulado: ${reason}`,
       };
+      handleSaveService(updated, true);
+      return;
+    }
+
+    const targetMov = state.financeMovements.find((m) => m.id === movementId);
+    if (!targetMov) return;
+    const updatedMov: FinanceMovement = {
+      ...targetMov,
+      estado: 'ANULADO',
+      observaciones: [targetMov.observaciones, `Anulado: ${reason}`].filter(Boolean).join(' · '),
+    };
+    setState((prev) => ({
+      ...prev,
+      financeMovements: prev.financeMovements.map((m) => (m.id === movementId ? updatedMov : m)),
+    }));
+    void saveFinanceMovementToFirestore(updatedMov).catch((err) => {
+      console.error('Failed to annul movement:', err);
     });
-    void dispatchSheetsWrite('annulFinanceMovement', { serviceId, movementId, isInitial, reason });
   };
 
   const handleIdentifyPayment = (movementId: string, category: 'PROVEEDOR' | 'SUBAGENTE') => {
-    if (!permissions.canEditFinance) return;
+    if (!isAdminAccount || !permissions.canEditFinance) return;
+    const targetMov = state.financeMovements.find((m) => m.id === movementId);
+    if (!targetMov) return;
+    const updatedMov: FinanceMovement = {
+      ...targetMov,
+      clase: category === 'SUBAGENTE' ? 'PAGO_SUBAGENTE' : 'PAGO_PROVEEDOR',
+      categoriaContraparte: category,
+      observaciones: [targetMov.observaciones, `Clasificado como ${category}`]
+        .filter(Boolean)
+        .join(' · '),
+    };
     setState((prev) => ({
       ...prev,
-      financeMovements: prev.financeMovements.map((m) =>
-        m.id === movementId
-          ? {
-              ...m,
-              clase: category === 'SUBAGENTE' ? 'PAGO_SUBAGENTE' : 'PAGO_PROVEEDOR',
-              categoriaContraparte: category,
-              observaciones: [m.observaciones, `Clasificado como ${category}`].filter(Boolean).join(' · '),
-            }
-          : m
-      ),
+      financeMovements: prev.financeMovements.map((m) => (m.id === movementId ? updatedMov : m)),
     }));
-    void dispatchSheetsWrite('classifyFinanceMovement', { movementId, category });
+    void saveFinanceMovementToFirestore(updatedMov).catch((err) => {
+      console.error('Failed to classify payment:', err);
+    });
   };
 
   const handleSaveVehicle = (vehicle: FleetVehicle, isEdit: boolean) => {
-    if (!permissions.canManageVehicles) return;
+    if (!isAdminAccount || !permissions.canManageVehicles) return;
     setState((prev) => ({
       ...prev,
       vehicles: isEdit
         ? prev.vehicles.map((v) => (v.id === vehicle.id ? vehicle : v))
         : [...prev.vehicles, vehicle],
     }));
-    void dispatchSheetsWrite('saveVehicleRecord', { kind: 'vehicle', record: vehicle });
+    void saveVehicleToFirestore(vehicle).catch((err) => {
+      console.error('Failed to save vehicle:', err);
+    });
   };
 
   const handleSaveTrip = (trip: VehicleTrip, isEdit: boolean) => {
     if (!permissions.canLogTripsAndFuel) return;
+    const actor = getWriteActor(false);
     setState((prev) => ({
       ...prev,
       vehicleTrips: isEdit
         ? prev.vehicleTrips.map((t) => (t.id === trip.id ? trip : t))
         : [trip, ...prev.vehicleTrips],
     }));
-    void dispatchSheetsWrite('saveVehicleRecord', { kind: 'trip', record: trip });
+    void saveVehicleTripToFirestore(trip, actor).catch((err) => {
+      console.error('Failed to save trip:', err);
+      setSyncErrorNotice('No se pudo guardar el recorrido. Verifica tu acceso.');
+    });
   };
 
   const handleSaveFill = (fill: FuelFill, isEdit: boolean) => {
     if (!permissions.canLogTripsAndFuel) return;
+    const actor = getWriteActor(false);
     setState((prev) => ({
       ...prev,
       fuelFills: isEdit
         ? prev.fuelFills.map((f) => (f.id === fill.id ? fill : f))
         : [fill, ...prev.fuelFills],
     }));
-    void dispatchSheetsWrite('saveVehicleRecord', { kind: 'fuel', record: fill });
+    void saveFuelFillToFirestore(fill, actor).catch((err) => {
+      console.error('Failed to save fuel fill:', err);
+      setSyncErrorNotice('No se pudo guardar la carga de combustible. Verifica tu acceso.');
+    });
   };
 
   const handleCreateFinanceFromVessel = (vessel: Vessel) => {
-    if (!permissions.canEditFinance) return;
+    if (!isAdminAccount || !permissions.canEditFinance) return;
     setSelectedVesselId(null);
     setFinancePrefillVessel(vessel);
     setActiveSection('finanzas');
@@ -499,18 +1121,66 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleResetDemo = () => {
-    if (!permissions.canResetDemo) return;
-    window.localStorage.removeItem(STORAGE_KEY);
-    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
-    setState((prev) => ({
-      ...SEED_DATA,
-      siteContent: prev.siteContent,
-      sheetsConfig: prev.sheetsConfig,
-      operators: prev.operators,
-    }));
-    void handleSyncFromSheets();
+  // Operator CRUD handlers (Admin Only -> atomic Firestore writeBatch)
+  const handleCreateOperator = async (input: {
+    nombre: string;
+    area: string;
+    username: string;
+    passcode: string;
+    correo: string;
+  }) => {
+    if (!isAdminAccount) return;
+    await createOperatorAccount(input);
   };
+
+  const handleToggleOperator = async (op: OperatorProfile) => {
+    if (!isAdminAccount) return;
+    await toggleOperatorAccountActive(op);
+  };
+
+  const handleResetOperatorPasscode = async (op: OperatorProfile, newPasscode: string) => {
+    if (!isAdminAccount) return;
+    await resetOperatorAccountPasscode(op, newPasscode);
+  };
+
+  const handleDeleteOperator = async (op: OperatorProfile) => {
+    if (!isAdminAccount) return;
+    await deleteOperatorAccount(op);
+  };
+
+  if (isCheckingAuth) {
+    return (
+      <div className="min-h-screen bg-[#f5f5f7] flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <div className="mx-auto h-8 w-8 rounded-full border-2 border-[#d2d2d7] border-t-[#0071e3] animate-spin" />
+          <p className="text-[13.5px] font-medium text-[#6e6e73]">
+            Conectando con la plataforma en tiempo real…
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <GoogleSignInGate
+        siteContent={state.siteContent}
+        isSigningInGoogle={isLoggingInGoogle}
+        isSigningInOperator={isLoggingInOperator}
+        notice={authNotice}
+        onAdminGoogleSignIn={() => void handleAdminGoogleLogin()}
+        onOperatorSignIn={handleOperatorLogin}
+      />
+    );
+  }
+
+  const navUserLabel = !isAdminAccount && operatorSession
+    ? operatorSession.nombre
+    : currentRole === 'admin'
+      ? 'Administrador'
+      : currentRole === 'user'
+        ? previewOperator?.nombre || 'Operador'
+        : 'Vista Pública';
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#1d1d1f]">
@@ -519,9 +1189,24 @@ export default function App() {
         logoImage={state.siteContent.logoImage}
         activeSection={activeSection}
         currentRole={currentRole}
+        isAdminAccount={isAdminAccount}
+        userLabel={navUserLabel}
         onNavigate={(sec) => handleNavigate(sec)}
         onOpenRoleSwitcher={() => setRoleModalOpen(true)}
       />
+
+      {syncErrorNotice && (
+        <div className="border-b border-[#fecaca] bg-[#fef2f2] px-5 py-2.5 text-center text-[13px] text-[#991b1b]">
+          <span>{syncErrorNotice}</span>
+          <button
+            type="button"
+            onClick={() => setSyncErrorNotice(null)}
+            className="ml-3 font-semibold underline"
+          >
+            Ocultar
+          </button>
+        </div>
+      )}
 
       <main className="flex-1">
         {activeSection === 'inicio' && (
@@ -533,6 +1218,10 @@ export default function App() {
             siteContent={state.siteContent}
             sheetsConfig={state.sheetsConfig}
             isSyncingSheets={isSyncingSheets}
+            isRefreshingLive={isRefreshingLive}
+            lastLiveRefreshAt={lastLiveRefreshAt}
+            pendingSheetsCount={pendingSheetsCount}
+            isAdminAccount={isAdminAccount}
             permissions={permissions}
             activeOperatorName={activeOperatorName}
             onNavigate={handleNavigate}
@@ -542,7 +1231,11 @@ export default function App() {
               if (permissions.canAnalyzeEmail) setEmailModalOpen(true);
             }}
             onOpenShareRequirements={() => setHomeShareOpen(true)}
-            onSyncSheets={() => void handleSyncFromSheets()}
+            onSyncSheets={(overrideUrl) =>
+              void handleSyncFromSheets(overrideUrl ? { spreadsheetUrl: overrideUrl } : undefined)
+            }
+            onPushPendingToSheets={handlePushPendingToSheets}
+            onRefreshLive={() => void handleRefreshLive()}
           />
         )}
 
@@ -559,7 +1252,7 @@ export default function App() {
 
         {activeSection === 'requerimientos' && (
           <RequirementsView
-            key={`${reqInitialSearch}-${currentRole}-${activeOperatorId}`}
+            key={`${reqInitialSearch}-${currentRole}-${operatorSession?.operatorId || previewOperatorId}`}
             requirements={state.requirements}
             companyName={state.siteContent.companyName}
             initialSearch={reqInitialSearch}
@@ -589,7 +1282,7 @@ export default function App() {
             trips={state.vehicleTrips}
             fills={state.fuelFills}
             canLogTripsAndFuel={permissions.canLogTripsAndFuel}
-            canManageVehicles={permissions.canManageVehicles}
+            canManageVehicles={isAdminAccount && permissions.canManageVehicles}
             activeOperatorName={activeOperatorName}
             onSaveVehicle={handleSaveVehicle}
             onSaveTrip={handleSaveTrip}
@@ -597,7 +1290,7 @@ export default function App() {
           />
         )}
 
-        {activeSection === 'finanzas' && (
+        {activeSection === 'finanzas' && isAdminAccount && (
           <FinanceView
             services={state.financeServices}
             movements={state.financeMovements}
@@ -648,20 +1341,13 @@ export default function App() {
             >
               Husbandry Agent
             </button>
-            <button
-              type="button"
-              onClick={() => handleNavigate('finanzas')}
-              className="hover:text-[#1d1d1f]"
-            >
-              Finanzas
-            </button>
-            {permissions.canResetDemo && (
+            {isAdminAccount && (
               <button
                 type="button"
-                onClick={handleResetDemo}
-                className="inline-flex items-center gap-1 text-[#86868b] hover:text-[#1d1d1f]"
+                onClick={() => handleNavigate('finanzas')}
+                className="hover:text-[#1d1d1f]"
               >
-                <RotateCcw className="h-3 w-3" /> Limpiar caché y recargar Sheets
+                Finanzas
               </button>
             )}
           </div>
@@ -688,42 +1374,57 @@ export default function App() {
         knownVessels={state.vessels.map((v) => v.buque)}
         onClose={() => setEmailModalOpen(false)}
         onRegisterRequirement={(req) => {
-          handleAddRequirement(req);
-          setActiveSection('requerimientos');
+          handleSaveRequirementLive(req, true, () => setActiveSection('requerimientos'));
         }}
       />
 
-      {/* Role / View Switcher Modal */}
+      {/* Session & Role Switcher Modal */}
       <RoleSwitcherModal
         open={roleModalOpen}
+        isAdminAccount={isAdminAccount}
         currentRole={currentRole}
         operators={state.operators}
-        activeOperatorId={activeOperator?.id || ''}
+        activeOperatorId={previewOperator?.id || ''}
+        operatorSession={operatorSession}
+        adminEmail={adminUser?.email}
         onClose={() => setRoleModalOpen(false)}
-        onSelectRole={(role) => setCurrentRole(role)}
-        onSelectOperator={(opId) => setActiveOperatorId(opId)}
+        onSelectRole={(role) => {
+          if (isAdminAccount) setAdminPreviewRole(role);
+        }}
+        onSelectOperator={(opId) => setPreviewOperatorId(opId)}
         onOpenAdminStudio={(tab) => handleOpenAdminStudio(tab || 'textos')}
         onOpenEmailAnalyzer={() => {
           if (permissions.canAnalyzeEmail) setEmailModalOpen(true);
         }}
+        onSignOut={() => void handleSignOut()}
       />
 
-      {/* Admin CMS Studio Modal (Texts, Logo & Photos, Users, Google Sheets) */}
-      <AdminStudioModal
-        open={adminStudioOpen && permissions.canEditSiteContent}
-        initialTab={adminStudioTab}
-        siteContent={state.siteContent}
-        operators={state.operators}
-        sheetsConfig={state.sheetsConfig}
-        isSyncingSheets={isSyncingSheets}
-        onClose={() => setAdminStudioOpen(false)}
-        onSaveSiteContent={handleSaveSiteContent}
-        onSaveOperators={handleSaveOperators}
-        onSaveSheetsConfig={handleSaveSheetsConfig}
-        onSyncSheetsNow={handleSyncFromSheets}
-      />
+      {/* Admin CMS Studio Modal (Texts, Logo & Photos, Users, Google Sheets — Admin Only) */}
+      {isAdminAccount && (
+        <AdminStudioModal
+          open={adminStudioOpen && permissions.canEditSiteContent}
+          initialTab={adminStudioTab}
+          siteContent={state.siteContent}
+          operators={state.operators}
+          sheetsConfig={state.sheetsConfig}
+          isSyncingSheets={isSyncingSheets}
+          pendingSheetsCount={pendingSheetsCount}
+          googleUserEmail={adminUser?.email}
+          googleUserName={adminUser?.displayName}
+          onClose={() => setAdminStudioOpen(false)}
+          onSaveSiteContent={handleSaveSiteContent}
+          onCreateOperator={handleCreateOperator}
+          onToggleOperator={handleToggleOperator}
+          onResetOperatorPasscode={handleResetOperatorPasscode}
+          onDeleteOperator={handleDeleteOperator}
+          onSaveSheetsConfig={handleSaveSheetsConfig}
+          onSyncSheetsNow={(override) => handleSyncFromSheets(override)}
+          onPushPendingToSheets={handlePushPendingToSheets}
+          onGoogleSignOut={handleSignOut}
+        />
+      )}
 
-      {/* Global Share Requirements Report Modal (launched from Inicio) */}
+      {/* Global Share Requirements Report Modal */}
       <ShareRequirementsModal
         open={homeShareOpen}
         companyName={state.siteContent.companyName}
@@ -731,6 +1432,15 @@ export default function App() {
         defaultScope="open"
         onClose={() => setHomeShareOpen(false)}
       />
+
+      {/* Mandatory User Confirmation Dialog Before Writing to Google Sheets (Admin Only) */}
+      {isAdminAccount && (
+        <SheetsWriteConfirmModal
+          pending={pendingSheetsWrite}
+          isWriting={isWritingSheets}
+          onCancel={() => setPendingSheetsWrite(null)}
+        />
+      )}
     </div>
   );
 }

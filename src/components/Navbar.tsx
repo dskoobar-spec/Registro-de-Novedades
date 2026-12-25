@@ -7,16 +7,18 @@ interface NavbarProps {
   logoImage?: string;
   activeSection: AppSection;
   currentRole: UserRole;
+  isAdminAccount: boolean;
+  userLabel?: string;
   onNavigate: (section: AppSection) => void;
   onOpenRoleSwitcher: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: AppSection; label: string }> = [
+const NAV_ITEMS: Array<{ id: AppSection; label: string; adminOnly?: boolean }> = [
   { id: 'operaciones', label: 'Operaciones' },
   { id: 'requerimientos', label: 'Requerimientos' },
   { id: 'metricas', label: 'Métricas' },
   { id: 'combustible', label: 'Combustible' },
-  { id: 'finanzas', label: 'Finanzas' },
+  { id: 'finanzas', label: 'Finanzas', adminOnly: true },
 ];
 
 export function Navbar({
@@ -24,11 +26,15 @@ export function Navbar({
   logoImage,
   activeSection,
   currentRole,
+  isAdminAccount,
+  userLabel,
   onNavigate,
   onOpenRoleSwitcher,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdminAccount);
 
   const handleSelect = (section: AppSection) => {
     onNavigate(section);
@@ -39,11 +45,12 @@ export function Navbar({
     currentRole === 'admin' ? ShieldCheck : currentRole === 'user' ? UserCheck : Eye;
 
   const roleButtonLabel =
-    currentRole === 'admin'
+    userLabel ||
+    (currentRole === 'admin'
       ? 'Administrador'
       : currentRole === 'user'
         ? 'Usuario'
-        : 'Vista Pública';
+        : 'Vista Pública');
 
   const roleButtonStyle =
     currentRole === 'admin'
@@ -81,9 +88,9 @@ export function Navbar({
           )}
         </button>
 
-        {/* Zone 2: Primary Navigation (5 concise single-line links) */}
+        {/* Zone 2: Primary Navigation */}
         <nav aria-label="Navegación principal" className="hidden md:flex items-center gap-7 lg:gap-9">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const isActive = activeSection === item.id;
             return (
               <button
@@ -105,7 +112,7 @@ export function Navbar({
           })}
         </nav>
 
-        {/* Zone 3: Single Role / View Switcher Control */}
+        {/* Zone 3: Single Session / Role Switcher Control */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -116,7 +123,7 @@ export function Navbar({
             className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${roleButtonStyle}`}
           >
             <RoleIcon className="h-3.5 w-3.5" />
-            <span>{roleButtonLabel}</span>
+            <span className="max-w-[140px] truncate">{roleButtonLabel}</span>
             <ChevronDown className="h-3 w-3 opacity-75" />
           </button>
 
@@ -144,7 +151,7 @@ export function Navbar({
             >
               Inicio
             </button>
-            {NAV_ITEMS.map((item) => (
+            {visibleNavItems.map((item) => (
               <button
                 key={item.id}
                 type="button"

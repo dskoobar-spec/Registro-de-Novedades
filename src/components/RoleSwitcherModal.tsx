@@ -1,29 +1,37 @@
-import { Eye, ShieldCheck, UserCheck, Settings, Mail } from 'lucide-react';
-import type { OperatorProfile, UserRole } from '../types/iss.ts';
+import { Eye, ShieldCheck, UserCheck, Settings, Mail, LogOut } from 'lucide-react';
+import type { OperatorProfile, OperatorSession, UserRole } from '../types/iss.ts';
 import { Modal } from './Modal.tsx';
 
 interface RoleSwitcherModalProps {
   open: boolean;
+  isAdminAccount: boolean;
   currentRole: UserRole;
   operators: OperatorProfile[];
   activeOperatorId: string;
+  operatorSession: OperatorSession | null;
+  adminEmail?: string | null;
   onClose: () => void;
   onSelectRole: (role: UserRole) => void;
   onSelectOperator: (operatorId: string) => void;
   onOpenAdminStudio: (tab?: 'textos' | 'fotos' | 'usuarios' | 'sheets') => void;
   onOpenEmailAnalyzer: () => void;
+  onSignOut: () => void;
 }
 
 export function RoleSwitcherModal({
   open,
+  isAdminAccount,
   currentRole,
   operators,
   activeOperatorId,
+  operatorSession,
+  adminEmail,
   onClose,
   onSelectRole,
   onSelectOperator,
   onOpenAdminStudio,
   onOpenEmailAnalyzer,
+  onSignOut,
 }: RoleSwitcherModalProps) {
   const activeOperators = operators.filter((o) => o.activo);
 
@@ -38,31 +46,92 @@ export function RoleSwitcherModal({
       role: 'public',
       title: 'Vista Pública',
       subtitle: 'Solo lectura de toda la plataforma',
-      capabilities: 'Consulta escalas, bitácoras, requerimientos, métricas, flota y finanzas sin permisos de edición.',
+      capabilities:
+        'Consulta escalas, bitácoras, requerimientos, métricas y flota sin permisos de edición.',
       icon: Eye,
     },
     {
       role: 'user',
       title: 'Usuario Operativo',
       subtitle: 'Captura de bitácoras, correos y recorridos',
-      capabilities: 'Actualiza estatus/ETA/ETB/ETD, llena bitácoras de buques, pega y analiza correos, y registra recorridos.',
+      capabilities:
+        'Actualiza estatus/ETA/ETB/ETD, llena bitácoras de buques, pega y analiza correos y registra recorridos en tiempo real.',
       icon: UserCheck,
     },
     {
       role: 'admin',
       title: 'Administrador',
-      subtitle: 'Control total de textos, fotos, usuarios y finanzas',
-      capabilities: 'Edita textos y fotografías del sitio, gestiona usuarios operativos y administra expedientes financieros.',
+      subtitle: 'Control total, usuarios, finanzas y Google Sheets',
+      capabilities:
+        'Edita textos y fotografías, crea usuarios con clave, administra finanzas y sincroniza con Google Sheets.',
       icon: ShieldCheck,
     },
   ];
+
+  // Operator accounts cannot elevate to Admin; they see their clean session profile
+  if (!isAdminAccount && operatorSession) {
+    return (
+      <Modal
+        open={open}
+        onClose={onClose}
+        title="Sesión de Usuario Operativo"
+        subtitle="Tus registros se sincronizan automáticamente en tiempo real con todo el equipo."
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] p-4 space-y-1">
+            <p className="font-display text-[16px] font-semibold text-[#1d1d1f]">
+              {operatorSession.nombre}
+            </p>
+            <p className="text-[13px] text-[#6e6e73]">
+              Usuario: <span className="font-mono text-[#1d1d1f]">@{operatorSession.username}</span> ·{' '}
+              {operatorSession.area}
+            </p>
+            <p className="pt-1 text-[12px] font-medium text-[#15803d]">
+              Sincronización en tiempo real activa (sin conexión a Google requerida)
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenEmailAnalyzer();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#0071e3] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#0077ed]"
+            >
+              <Mail className="h-3.5 w-3.5" />
+              Analizar correo
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onSignOut();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#d2d2d7] bg-white px-4 py-2 text-[13px] font-medium text-[#dc2626] hover:bg-[#fef2f2]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Cerrar sesión
+            </button>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Cambiar vista de acceso"
-      subtitle="Selecciona el perfil con el que deseas visualizar u operar la plataforma."
+      title="Sesión de Administrador"
+      subtitle={
+        adminEmail
+          ? `Conectado como ${adminEmail}. Puedes previsualizar otras vistas o abrir el panel.`
+          : 'Selecciona el perfil con el que deseas visualizar u operar la plataforma.'
+      }
       maxWidthClass="max-w-xl"
     >
       <div className="space-y-4">
@@ -113,12 +182,12 @@ export function RoleSwitcherModal({
           })}
         </div>
 
-        {/* Active Operator Picker when in User Mode */}
+        {/* Active Operator Picker when Admin previews User Mode */}
         {currentRole === 'user' && (
           <div className="rounded-2xl bg-[#f5f5f7] border border-[#e8e8ed] p-4 space-y-2.5">
             <label className="block">
               <span className="text-[12px] font-semibold text-[#1d1d1f]">
-                Operador activo (firma automática en bitácoras y correos)
+                Operador en vista previa
               </span>
               <select
                 value={activeOperatorId}
@@ -130,58 +199,59 @@ export function RoleSwitcherModal({
                 ) : (
                   activeOperators.map((op) => (
                     <option key={op.id} value={op.id}>
-                      {op.nombre} — {op.area}
+                      {op.nombre} (@{op.username}) — {op.area}
                     </option>
                   ))
                 )}
               </select>
             </label>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenEmailAnalyzer();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#0071e3] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#0077ed]"
-            >
-              <Mail className="h-3.5 w-3.5" />
-              Pegar y analizar correo ahora
-            </button>
           </div>
         )}
 
-        {/* Quick Admin Studio Launch when in Admin Mode */}
+        {/* Quick Admin Studio Launch */}
         {currentRole === 'admin' && (
           <div className="rounded-2xl bg-[#1d1d1f] p-4 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <p className="font-display text-[14px] font-semibold">
-                Edición total del sitio habilitada
+                Panel de Administración y Google Sheets
               </p>
               <p className="text-[12px] text-white/70">
-                Cambia textos, sube fotografías o administra usuarios operativos.
+                Crea usuarios con clave, edita textos o sincroniza con tu hoja de Sheets.
               </p>
             </div>
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onOpenAdminStudio('textos');
+                onOpenAdminStudio('usuarios');
               }}
               className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#0071e3] px-4 py-2 text-[12.5px] font-medium text-white whitespace-nowrap shrink-0 hover:bg-[#0077ed]"
             >
               <Settings className="h-3.5 w-3.5" />
-              Editar textos y fotos
+              Abrir panel
             </button>
           </div>
         )}
 
-        <div className="flex justify-end pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onSignOut();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#d2d2d7] bg-white px-4 py-2 text-[13px] font-medium text-[#dc2626] hover:bg-[#fef2f2]"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Cerrar sesión
+          </button>
+
           <button
             type="button"
             onClick={onClose}
             className="rounded-full bg-[#f5f5f7] px-5 py-2 text-[13.5px] font-medium text-[#1d1d1f] hover:bg-[#e8e8ed]"
           >
-            Continuar en {currentRole === 'admin' ? 'Administrador' : currentRole === 'user' ? 'Usuario Operativo' : 'Vista Pública'}
+            Continuar
           </button>
         </div>
       </div>

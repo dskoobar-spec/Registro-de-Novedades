@@ -11,6 +11,7 @@ import {
   Share2,
   RefreshCw,
   FileSpreadsheet,
+  UploadCloud,
 } from 'lucide-react';
 import type {
   AgencyDivision,
@@ -27,6 +28,7 @@ import type { RolePermissions } from '../utils/permissions.ts';
 import { detectOperationalAlerts, getVesselStatusColor } from '../utils/maritime.ts';
 import { computeMonthlyRevenue, formatMoney } from '../utils/finance.ts';
 import { getLatestObservation } from '../utils/requirementsReport.ts';
+import { extractSpreadsheetId } from '../utils/sheetsSync.ts';
 import { VesselStageTrack } from './VesselStageTrack.tsx';
 
 interface HomeViewProps {
@@ -37,6 +39,10 @@ interface HomeViewProps {
   siteContent: SiteContentConfig;
   sheetsConfig: SheetsSyncConfig;
   isSyncingSheets: boolean;
+  isRefreshingLive: boolean;
+  lastLiveRefreshAt?: string;
+  pendingSheetsCount: number;
+  isAdminAccount: boolean;
   permissions: RolePermissions;
   activeOperatorName?: string;
   onNavigate: (section: AppSection, division?: AgencyDivision) => void;
@@ -44,7 +50,9 @@ interface HomeViewProps {
   onOpenAdminStudio: (tab: 'textos' | 'fotos' | 'usuarios' | 'sheets') => void;
   onOpenEmailAnalyzer: () => void;
   onOpenShareRequirements: () => void;
-  onSyncSheets: () => void;
+  onSyncSheets: (overrideUrl?: string) => void;
+  onPushPendingToSheets: () => void;
+  onRefreshLive: () => void;
 }
 
 export function HomeView({
@@ -55,6 +63,10 @@ export function HomeView({
   siteContent,
   sheetsConfig,
   isSyncingSheets,
+  isRefreshingLive,
+  lastLiveRefreshAt,
+  pendingSheetsCount,
+  isAdminAccount,
   permissions,
   activeOperatorName,
   onNavigate,
@@ -63,9 +75,13 @@ export function HomeView({
   onOpenEmailAnalyzer,
   onOpenShareRequirements,
   onSyncSheets,
+  onPushPendingToSheets,
+  onRefreshLive,
 }: HomeViewProps) {
   const [vesselFilter, setVesselFilter] = useState<'todas' | 'alertas'>('todas');
   const [divisionFilter, setDivisionFilter] = useState<'TODAS' | AgencyDivision>('TODAS');
+  const [quickSheetUrl, setQuickSheetUrl] = useState(sheetsConfig.spreadsheetUrl || '');
+  const [quickUrlError, setQuickUrlError] = useState('');
 
   const activeVessels = vessels.filter((v) => v.estatus !== 'Zarpó');
   const charterCount = activeVessels.filter((v) => v.division === 'Charter Agent').length;
@@ -147,17 +163,24 @@ export function HomeView({
               </button>
               <button
                 type="button"
-                onClick={onSyncSheets}
-                disabled={isSyncingSheets}
+                onClick={() => onSyncSheets()}
+                disabled={isSyncingSheets || !sheetsConfig.spreadsheetId}
                 className="inline-flex items-center gap-1.5 font-medium text-[#1d1d1f] hover:text-[#0071e3] disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isSyncingSheets ? 'animate-spin' : ''}`} />
-                {isSyncingSheets
-                  ? 'Sincronizando…'
-                  : sheetsConfig.lastSyncStatus === 'synced'
-                    ? 'Actualizar Sheets'
-                    : 'Sincronizar Sheets'}
+                {isSyncingSheets ? 'Sincronizando…' : 'Traer de Sheets'}
               </button>
+              {pendingSheetsCount > 0 && sheetsConfig.spreadsheetId && (
+                <button
+                  type="button"
+                  onClick={onPushPendingToSheets}
+                  disabled={isSyncingSheets}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#15803d] px-3 py-1 text-[12px] font-medium text-white hover:bg-[#166534] disabled:opacity-50"
+                >
+                  <UploadCloud className="h-3.5 w-3.5" />
+                  Enviar {pendingSheetsCount} a Sheets
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenEmailAnalyzer}
@@ -174,17 +197,20 @@ export function HomeView({
         <div className="border-b border-[#e8e8ed] bg-[#f5f5f7]">
           <div className="mx-auto w-full max-w-[1840px] px-5 py-2.5 sm:px-8 lg:px-12 xl:px-14 flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
             <span className="text-[#1d1d1f]">
-              Operador activo: <strong>{activeOperatorName || 'Operaciones ISS'}</strong> · Captura de bitácoras, correos y recorridos enlazada a Sheets.
+              Operador activo: <strong>{activeOperatorName || 'Operaciones ISS'}</strong> · Sincronización en tiempo real activa
+              {lastLiveRefreshAt ? (
+                <span className="ml-1.5 text-[#6e6e73]">(Actualizado {lastLiveRefreshAt})</span>
+              ) : null}
             </span>
             <div className="flex flex-wrap items-center gap-4">
               <button
                 type="button"
-                onClick={onSyncSheets}
-                disabled={isSyncingSheets}
-                className="inline-flex items-center gap-1.5 font-medium text-[#1d1d1f] hover:text-[#0071e3] disabled:opacity-50"
+                onClick={onRefreshLive}
+                disabled={isRefreshingLive}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#d2d2d7] px-3.5 py-1 font-medium text-[#1d1d1f] hover:bg-[#fbfbfd] disabled:opacity-50"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${isSyncingSheets ? 'animate-spin' : ''}`} />
-                {isSyncingSheets ? 'Sincronizando…' : 'Actualizar desde Sheets'}
+                <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingLive ? 'animate-spin' : ''}`} />
+                {isRefreshingLive ? 'Actualizando…' : 'Actualizar'}
               </button>
               <button
                 type="button"
@@ -197,6 +223,77 @@ export function HomeView({
           </div>
         </div>
       )}
+
+      {/* Direct Google Sheets Quick Connect Card — STRICTLY ADMIN ONLY */}
+      {isAdminAccount &&
+        permissions.canEditSiteContent &&
+        (!sheetsConfig.spreadsheetId || sheetsConfig.lastSyncStatus === 'error') && (
+          <div className="mx-auto w-full max-w-[1840px] px-5 pt-5 sm:px-8 lg:px-12 xl:px-14">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const id = extractSpreadsheetId(quickSheetUrl);
+                if (!id) {
+                  setQuickUrlError(
+                    'Pega el enlace normal de tu hoja de cálculo (https://docs.google.com/spreadsheets/d/.../edit).'
+                  );
+                  return;
+                }
+                setQuickUrlError('');
+                onSyncSheets(quickSheetUrl.trim());
+              }}
+              className={`rounded-2xl border p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                sheetsConfig.lastSyncStatus === 'error'
+                  ? 'border-[#fecaca] bg-[#fef2f2]'
+                  : 'border-[#bbf7d0] bg-[#f0fdf4]'
+              }`}
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <FileSpreadsheet
+                  className={`h-5 w-5 shrink-0 mt-0.5 ${
+                    sheetsConfig.lastSyncStatus === 'error' ? 'text-[#dc2626]' : 'text-[#15803d]'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <p className="font-display text-[14.5px] font-semibold text-[#1d1d1f]">
+                    {sheetsConfig.lastSyncStatus === 'error'
+                      ? 'No se pudo cargar la hoja de Google Sheets'
+                      : 'Conecta tu hoja de Google Sheets (solo Administrador)'}
+                  </p>
+                  <p className="mt-0.5 text-[13px] text-[#424245]">
+                    {sheetsConfig.lastSyncStatus === 'error'
+                      ? sheetsConfig.lastSyncMessage
+                      : 'Al conectar aquí, todos tus operadores verán los datos al instante en tiempo real sin necesidad de conectar Google.'}
+                  </p>
+                  {quickUrlError && (
+                    <p className="mt-1 text-[12px] font-medium text-[#dc2626]">{quickUrlError}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 lg:w-[520px] shrink-0">
+                <input
+                  type="text"
+                  value={quickSheetUrl}
+                  onChange={(e) => {
+                    setQuickSheetUrl(e.target.value);
+                    setQuickUrlError('');
+                  }}
+                  placeholder="https://docs.google.com/spreadsheets/d/.../edit"
+                  className="flex-1 rounded-xl border border-[#d2d2d7] bg-white px-3.5 py-2 font-mono text-[12.5px] text-[#1d1d1f]"
+                />
+                <button
+                  type="submit"
+                  disabled={isSyncingSheets}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#15803d] px-4 py-2 text-[13px] font-medium text-white whitespace-nowrap hover:bg-[#166534] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isSyncingSheets ? 'animate-spin' : ''}`} />
+                  {isSyncingSheets ? 'Cargando…' : 'Conectar y publicar'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
       {/* Apple-style Full-Screen Editorial Hero with Official ISS Brand Mark */}
       <section className="relative mx-auto w-full max-w-[1840px] px-5 pt-6 pb-10 sm:px-8 lg:px-12 xl:px-14 lg:pt-8">
@@ -562,60 +659,62 @@ export function HomeView({
         </div>
       </section>
 
-      {/* Compact Dark Obsidian Revenue & Finance Executive Showcase */}
-      <section className="border-t border-[#e8e8ed] bg-[#f5f5f7] py-14">
-        <div className="mx-auto w-full max-w-[1840px] px-5 sm:px-8 lg:px-12 xl:px-14">
-          <div className="rounded-[24px] bg-[#1d1d1f] p-8 sm:p-10 text-white">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-              <div className="lg:col-span-6">
-                <p className="text-[12.5px] font-medium text-white/60">{siteContent.financeTag}</p>
-                <h2 className="mt-1.5 font-display text-[28px] font-semibold tracking-[-0.02em] text-white">
-                  {siteContent.financeTitle}
-                </h2>
-                <p className="mt-2.5 text-[14.5px] leading-relaxed text-white/75">
-                  {siteContent.financeDescription}
-                </p>
-                <div className="mt-6 flex flex-wrap gap-3.5">
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('finanzas')}
-                    className="inline-flex items-center gap-2 rounded-full bg-[#0071e3] px-5 py-2.5 text-[13.5px] font-medium text-white whitespace-nowrap transition-colors hover:bg-[#0077ed]"
-                  >
-                    Abrir Finanzas <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('metricas')}
-                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-5 py-2.5 text-[13.5px] font-medium text-white whitespace-nowrap transition-colors hover:bg-white/18"
-                  >
-                    Ver métricas mensuales
-                  </button>
+      {/* Compact Dark Obsidian Revenue & Finance Executive Showcase — Admin Only */}
+      {isAdminAccount && (
+        <section className="border-t border-[#e8e8ed] bg-[#f5f5f7] py-14">
+          <div className="mx-auto w-full max-w-[1840px] px-5 sm:px-8 lg:px-12 xl:px-14">
+            <div className="rounded-[24px] bg-[#1d1d1f] p-8 sm:p-10 text-white">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                <div className="lg:col-span-6">
+                  <p className="text-[12.5px] font-medium text-white/60">{siteContent.financeTag}</p>
+                  <h2 className="mt-1.5 font-display text-[28px] font-semibold tracking-[-0.02em] text-white">
+                    {siteContent.financeTitle}
+                  </h2>
+                  <p className="mt-2.5 text-[14.5px] leading-relaxed text-white/75">
+                    {siteContent.financeDescription}
+                  </p>
+                  <div className="mt-6 flex flex-wrap gap-3.5">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('finanzas')}
+                      className="inline-flex items-center gap-2 rounded-full bg-[#0071e3] px-5 py-2.5 text-[13.5px] font-medium text-white whitespace-nowrap transition-colors hover:bg-[#0077ed]"
+                    >
+                      Abrir Finanzas <ArrowRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('metricas')}
+                      className="inline-flex items-center gap-1 rounded-full bg-white/10 px-5 py-2.5 text-[13.5px] font-medium text-white whitespace-nowrap transition-colors hover:bg-white/18"
+                    >
+                      Ver métricas mensuales
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="rounded-2xl bg-white/8 border border-white/10 p-5">
-                  <p className="text-[12px] text-white/60">Revenue Diciembre · USD</p>
-                  <p className="mt-2 font-mono-num text-[24px] font-semibold text-white">
-                    {formatMoney(monthlyRev.general.USD.revenue, 'USD')}
-                  </p>
-                  <p className="mt-1.5 text-[12.5px] text-white/60 tabular-nums">
-                    {monthlyRev.general.USD.count} expedientes activos en mes
-                  </p>
-                </div>
-                <div className="rounded-2xl bg-white/8 border border-white/10 p-5">
-                  <p className="text-[12px] text-white/60">Revenue Diciembre · MXN</p>
-                  <p className="mt-2 font-mono-num text-[24px] font-semibold text-white">
-                    {formatMoney(monthlyRev.general.MXN.revenue, 'MXN')}
-                  </p>
-                  <p className="mt-1.5 text-[12.5px] text-white/60 tabular-nums">
-                    {monthlyRev.general.MXN.count} expediente activo en mes
-                  </p>
+                <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="rounded-2xl bg-white/8 border border-white/10 p-5">
+                    <p className="text-[12px] text-white/60">Revenue Diciembre · USD</p>
+                    <p className="mt-2 font-mono-num text-[24px] font-semibold text-white">
+                      {formatMoney(monthlyRev.general.USD.revenue, 'USD')}
+                    </p>
+                    <p className="mt-1.5 text-[12.5px] text-white/60 tabular-nums">
+                      {monthlyRev.general.USD.count} expedientes activos en mes
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-white/8 border border-white/10 p-5">
+                    <p className="text-[12px] text-white/60">Revenue Diciembre · MXN</p>
+                    <p className="mt-2 font-mono-num text-[24px] font-semibold text-white">
+                      {formatMoney(monthlyRev.general.MXN.revenue, 'MXN')}
+                    </p>
+                    <p className="mt-1.5 text-[12.5px] text-white/60 tabular-nums">
+                      {monthlyRev.general.MXN.count} expediente activo en mes
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 }

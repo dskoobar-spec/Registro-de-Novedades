@@ -1,0 +1,574 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidAccessKey(key) {
+      return key is string && key.size() == 64 && key.matches('^[a-f0-9]{64}$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        (request.auth.token.email is string && request.auth.token.email.lower() == 'dskoobar@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasActiveOperatorKey(key) {
+      return isValidAccessKey(key)
+        && exists(/databases/$(database)/documents/operatorAccess/$(key))
+        && get(/databases/$(database)/documents/operatorAccess/$(key)).data.activo == true;
+    }
+
+    function isAuthorizedOperationalWrite() {
+      return isAdmin() || (
+        incoming().keys().hasAny(['operatorAccessKey'])
+        && hasActiveOperatorKey(incoming().operatorAccessKey)
+      );
+    }
+
+    function isValidWorkspaceId(wsId) {
+      return wsId is string && wsId == 'iss_main';
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || (data[field] is number);
+    }
+
+    // -------------------------------------------------------------------------
+    // Standalone Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidWorkspaceConfig(data) {
+      return data.keys().hasAll(['brandName', 'companyName', 'updatedAt'])
+        && data.keys().hasOnly([
+          'brandName', 'companyName', 'logoImage', 'heroEyebrow', 'heroTitle',
+          'heroSubtitle', 'heroPrimaryCta', 'heroSecondaryCta', 'heroImage',
+          'modulesTitle', 'modulesSubtitle', 'charterTag', 'charterTitle',
+          'charterDescription', 'charterImage', 'husbandryTag', 'husbandryTitle',
+          'husbandryDescription', 'husbandryImage', 'financeTag', 'financeTitle',
+          'financeDescription', 'footerTagline', 'spreadsheetTitle',
+          'vesselsSheetName', 'requirementsSheetName', 'lastSyncAt',
+          'lastSyncMessage', 'updatedAt'
+        ])
+        && data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120
+        && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 160
+        && isOptionalString(data, 'logoImage', 350000)
+        && isOptionalString(data, 'heroEyebrow', 160)
+        && isOptionalString(data, 'heroTitle', 200)
+        && isOptionalString(data, 'heroSubtitle', 600)
+        && isOptionalString(data, 'heroPrimaryCta', 80)
+        && isOptionalString(data, 'heroSecondaryCta', 80)
+        && isOptionalString(data, 'heroImage', 350000)
+        && isOptionalString(data, 'modulesTitle', 160)
+        && isOptionalString(data, 'modulesSubtitle', 400)
+        && isOptionalString(data, 'charterTag', 120)
+        && isOptionalString(data, 'charterTitle', 120)
+        && isOptionalString(data, 'charterDescription', 500)
+        && isOptionalString(data, 'charterImage', 350000)
+        && isOptionalString(data, 'husbandryTag', 120)
+        && isOptionalString(data, 'husbandryTitle', 120)
+        && isOptionalString(data, 'husbandryDescription', 500)
+        && isOptionalString(data, 'husbandryImage', 350000)
+        && isOptionalString(data, 'financeTag', 120)
+        && isOptionalString(data, 'financeTitle', 120)
+        && isOptionalString(data, 'financeDescription', 600)
+        && isOptionalString(data, 'footerTagline', 240)
+        && isOptionalString(data, 'spreadsheetTitle', 200)
+        && isOptionalString(data, 'vesselsSheetName', 120)
+        && isOptionalString(data, 'requirementsSheetName', 120)
+        && isOptionalString(data, 'lastSyncAt', 40)
+        && isOptionalString(data, 'lastSyncMessage', 400)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['email', 'createdAt'])
+        && data.keys().hasOnly(['email', 'createdAt'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.createdAt == request.time;
+    }
+
+    function isValidOperatorPrivate(data) {
+      return data.keys().hasAll([
+          'id', 'nombre', 'area', 'username', 'correo', 'activo', 'accessKey', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'nombre', 'area', 'username', 'correo', 'activo', 'accessKey', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.nombre is string && data.nombre.size() >= 2 && data.nombre.size() <= 120
+        && data.area is string && data.area.size() >= 2 && data.area.size() <= 120
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 64
+        && data.username.matches('^[a-z0-9._\\-]+$')
+        && data.correo is string && data.correo.size() <= 160
+        && data.activo is bool
+        && isValidAccessKey(data.accessKey)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidOperatorAccess(data) {
+      return data.keys().hasAll([
+          'operatorId', 'nombre', 'area', 'username', 'activo', 'workspaceId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'operatorId', 'nombre', 'area', 'username', 'activo', 'workspaceId', 'updatedAt'
+        ])
+        && isValidId(data.operatorId)
+        && data.nombre is string && data.nombre.size() >= 2 && data.nombre.size() <= 120
+        && data.area is string && data.area.size() >= 2 && data.area.size() <= 120
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 64
+        && data.username.matches('^[a-z0-9._\\-]+$')
+        && data.activo is bool
+        && isValidWorkspaceId(data.workspaceId)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidVessel(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'division', 'buque', 'puerto', 'terminal', 'estatus',
+          'operacion', 'cantidad', 'eta', 'etb', 'etd', 'job', 'daDesk', 'anticipo',
+          'imo', 'grt', 'loa', 'beam', 'sistemaActualizado', 'bitacora',
+          'pendingSheetsSync', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'division', 'buque', 'puerto', 'terminal', 'estatus',
+          'operacion', 'cantidad', 'eta', 'etb', 'etd', 'job', 'daDesk', 'anticipo',
+          'imo', 'grt', 'loa', 'beam', 'sistemaActualizado', 'bitacora',
+          'sheetRow', 'pendingSheetsSync', 'operatorAccessKey', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidWorkspaceId(data.workspaceId)
+        && data.division in ['Charter Agent', 'Husbandry Agent']
+        && data.buque is string && data.buque.size() >= 1 && data.buque.size() <= 160
+        && data.puerto is string && data.puerto.size() <= 120
+        && data.terminal is string && data.terminal.size() <= 160
+        && data.estatus in ['Nominado', 'En tránsito', 'Arribado', 'Fondeado', 'Atracado', 'Zarpó']
+        && data.operacion is string && data.operacion.size() <= 200
+        && data.cantidad is string && data.cantidad.size() <= 160
+        && data.eta is string && data.eta.size() <= 40
+        && data.etb is string && data.etb.size() <= 40
+        && data.etd is string && data.etd.size() <= 40
+        && data.job is string && data.job.size() <= 80
+        && data.daDesk is string && data.daDesk.size() <= 80
+        && data.anticipo is string && data.anticipo.size() <= 80
+        && data.imo is string && data.imo.size() <= 40
+        && data.grt is string && data.grt.size() <= 40
+        && data.loa is string && data.loa.size() <= 40
+        && data.beam is string && data.beam.size() <= 40
+        && data.sistemaActualizado is bool
+        && data.bitacora is string && data.bitacora.size() <= 20000
+        && isOptionalNumber(data, 'sheetRow')
+        && data.pendingSheetsSync is bool
+        && isOptionalString(data, 'operatorAccessKey', 64)
+        && data.updatedBy is string && data.updatedBy.size() <= 120
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRequirement(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'fecha', 'usuario', 'tipo', 'buque', 'puerto',
+          'asunto', 'requerimiento', 'observaciones', 'estatus', 'fechaFin',
+          'tiempoRespuesta', 'pendingSheetsSync', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'fecha', 'usuario', 'tipo', 'buque', 'puerto',
+          'asunto', 'requerimiento', 'observaciones', 'estatus', 'fechaFin',
+          'tiempoRespuesta', 'sheetRow', 'pendingSheetsSync', 'operatorAccessKey',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidWorkspaceId(data.workspaceId)
+        && data.fecha is string && data.fecha.size() <= 40
+        && data.usuario is string && data.usuario.size() <= 120
+        && data.tipo is string && data.tipo.size() <= 80
+        && data.buque is string && data.buque.size() <= 160
+        && data.puerto is string && data.puerto.size() <= 120
+        && data.asunto is string && data.asunto.size() >= 1 && data.asunto.size() <= 300
+        && data.requerimiento is string && data.requerimiento.size() <= 8000
+        && data.observaciones is string && data.observaciones.size() <= 16000
+        && data.estatus in ['EN PROCESO', 'FINALIZADO']
+        && data.fechaFin is string && data.fechaFin.size() <= 40
+        && data.tiempoRespuesta is string && data.tiempoRespuesta.size() <= 60
+        && isOptionalNumber(data, 'sheetRow')
+        && data.pendingSheetsSync is bool
+        && isOptionalString(data, 'operatorAccessKey', 64)
+        && data.updatedBy is string && data.updatedBy.size() <= 120
+        && data.updatedAt == request.time;
+    }
+
+    function isValidFinanceService(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'creado', 'tipo', 'buque', 'puerto', 'cliente',
+          'job', 'moneda', 'venta', 'honorarios', 'estado', 'notas', 'ivaVenta',
+          'anticipoInicial', 'estadoAnticipoInicial', 'notaAnticipoInicial',
+          'margenSubagente', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'creado', 'tipo', 'buque', 'puerto', 'cliente',
+          'job', 'moneda', 'venta', 'honorarios', 'estado', 'notas', 'ivaVenta',
+          'anticipoInicial', 'estadoAnticipoInicial', 'notaAnticipoInicial',
+          'margenSubagente', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidWorkspaceId(data.workspaceId)
+        && data.creado is string && data.creado.size() <= 30
+        && data.tipo is string && data.tipo.size() <= 40
+        && data.buque is string && data.buque.size() <= 160
+        && data.puerto is string && data.puerto.size() <= 120
+        && data.cliente is string && data.cliente.size() <= 160
+        && data.job is string && data.job.size() <= 80
+        && data.moneda in ['USD', 'MXN']
+        && data.venta is number
+        && data.honorarios is number
+        && data.estado in ['ABIERTO', 'EN CURSO', 'CERRADO']
+        && data.notas is string && data.notas.size() <= 4000
+        && data.ivaVenta in ['16', '0', 'EXENTO']
+        && data.anticipoInicial is number
+        && data.estadoAnticipoInicial in ['ACTIVO', 'ANULADO']
+        && data.notaAnticipoInicial is string && data.notaAnticipoInicial.size() <= 1000
+        && data.margenSubagente is number
+        && data.updatedAt == request.time;
+    }
+
+    function isValidFinanceMovement(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'serviceId', 'fecha', 'clase', 'concepto',
+          'contraparte', 'monto', 'moneda', 'referencia', 'observaciones',
+          'registrado', 'estado', 'ivaCosto', 'categoriaContraparte', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'serviceId', 'fecha', 'clase', 'concepto',
+          'contraparte', 'monto', 'moneda', 'referencia', 'observaciones',
+          'registrado', 'estado', 'ivaCosto', 'categoriaContraparte', 'esInicial', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidWorkspaceId(data.workspaceId)
+        && isValidId(data.serviceId)
+        && data.fecha is string && data.fecha.size() <= 30
+        && data.clase is string && data.clase.size() <= 40
+        && data.concepto is string && data.concepto.size() <= 300
+        && data.contraparte is string && data.contraparte.size() <= 160
+        && data.monto is number
+        && data.moneda in ['USD', 'MXN']
+        && data.referencia is string && data.referencia.size() <= 120
+        && data.observaciones is string && data.observaciones.size() <= 2000
+        && data.registrado is string && data.registrado.size() <= 40
+        && data.estado in ['ACTIVO', 'ANULADO']
+        && data.ivaCosto in ['16', '0', 'EXENTO']
+        && data.categoriaContraparte is string && data.categoriaContraparte.size() <= 40
+        && (!('esInicial' in data) || data.esInicial is bool)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidFleetVehicle(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'placas', 'nombre', 'marca', 'modelo', 'anio',
+          'area', 'combustible', 'estado', 'notas', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'placas', 'nombre', 'marca', 'modelo', 'anio',
+          'area', 'combustible', 'estado', 'notas', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidWorkspaceId(data.workspaceId)
+        && data.placas is string && data.placas.size() <= 30
+        && data.nombre is string && data.nombre.size() <= 120
+        && data.marca is string && data.marca.size() <= 80
+        && data.modelo is string && data.modelo.size() <= 80
+        && data.anio is number
+        && data.area is string && data.area.size() <= 120
+        && data.combustible in ['Gasolina', 'Diésel', 'Híbrido']
+        && data.estado in ['ACTIVO', 'INACTIVO']
+        && data.notas is string && data.notas.size() <= 1000
+        && data.updatedAt == request.time;
+    }
+
+    function isValidVehicleTrip(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'vehicleId', 'inicio', 'fin', 'conductor',
+          'odoInicio', 'odoFin', 'km', 'motivo', 'ruta', 'observaciones', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'vehicleId', 'inicio', 'fin', 'conductor',
+          'odoInicio', 'odoFin', 'km', 'motivo', 'ruta', 'observaciones',
+          'operatorAccessKey', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidWorkspaceId(data.workspaceId)
+        && isValidId(data.vehicleId)
+        && data.inicio is string && data.inicio.size() <= 40
+        && data.fin is string && data.fin.size() <= 40
+        && data.conductor is string && data.conductor.size() <= 120
+        && data.odoInicio is number
+        && data.odoFin is number
+        && data.km is number
+        && data.motivo is string && data.motivo.size() <= 300
+        && data.ruta is string && data.ruta.size() <= 300
+        && data.observaciones is string && data.observaciones.size() <= 2000
+        && isOptionalString(data, 'operatorAccessKey', 64)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidFuelFill(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'vehicleId', 'fecha', 'odometro', 'litros',
+          'importe', 'moneda', 'estacion', 'ticket', 'conductor', 'observaciones', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'vehicleId', 'fecha', 'odometro', 'litros',
+          'importe', 'moneda', 'estacion', 'ticket', 'conductor', 'observaciones',
+          'operatorAccessKey', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidWorkspaceId(data.workspaceId)
+        && isValidId(data.vehicleId)
+        && data.fecha is string && data.fecha.size() <= 40
+        && data.odometro is number
+        && data.litros is number
+        && data.importe is number
+        && data.moneda in ['USD', 'MXN']
+        && data.estacion is string && data.estacion.size() <= 160
+        && data.ticket is string && data.ticket.size() <= 80
+        && data.conductor is string && data.conductor.size() <= 120
+        && data.observaciones is string && data.observaciones.size() <= 2000
+        && isOptionalString(data, 'operatorAccessKey', 64)
+        && data.updatedAt == request.time;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // Workspace branding & non-secret Sheets sync status
+    match /workspaces/{workspaceId} {
+      allow get: if isValidWorkspaceId(workspaceId);
+      allow list: if false;
+      allow create, update: if isValidWorkspaceId(workspaceId)
+        && isAdmin()
+        && isValidWorkspaceConfig(incoming());
+      allow delete: if false;
+    }
+
+    // Admin membership (strictly admin-only)
+    match /admins/{adminUid} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(adminUid) && isAdmin() && isValidAdminMember(incoming());
+      allow update: if false;
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // Private operator directory with email PII (strictly admin-only)
+    match /operators/{operatorId} {
+      allow get: if isValidId(operatorId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(operatorId)
+        && isAdmin()
+        && isValidOperatorPrivate(incoming())
+        && incoming().id == operatorId
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(operatorId)
+        && isAdmin()
+        && isValidOperatorPrivate(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(operatorId) && isAdmin();
+    }
+
+    // Non-PII hashed operator access lookup (never listable by non-admins)
+    match /operatorAccess/{accessKey} {
+      allow get: if isValidAccessKey(accessKey);
+      allow list: if isAdmin();
+      allow create, update: if isValidAccessKey(accessKey)
+        && isAdmin()
+        && isValidOperatorAccess(incoming());
+      allow delete: if isValidAccessKey(accessKey) && isAdmin();
+    }
+
+    // Real-time maritime vessels (shared operational read; verified Admin or active Operator write)
+    match /vessels/{vesselId} {
+      allow get: if isValidId(vesselId) && existing().workspaceId == 'iss_main';
+      allow list: if existing().workspaceId == 'iss_main';
+      allow create: if isValidId(vesselId)
+        && isValidVessel(incoming())
+        && incoming().id == vesselId
+        && incoming().createdAt == request.time
+        && isAuthorizedOperationalWrite();
+      allow update: if isValidId(vesselId)
+        && isValidVessel(incoming())
+        && incoming().id == existing().id
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().estatus != 'Zarpó'
+            && incoming().keys().hasAny(['operatorAccessKey'])
+            && hasActiveOperatorKey(incoming().operatorAccessKey)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'division', 'buque', 'puerto', 'terminal', 'estatus',
+              'operacion', 'cantidad', 'eta', 'etb', 'etd', 'job', 'daDesk',
+              'anticipo', 'imo', 'grt', 'loa', 'beam', 'sistemaActualizado',
+              'bitacora', 'pendingSheetsSync', 'operatorAccessKey', 'updatedBy', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(vesselId) && isAdmin();
+    }
+
+    // Real-time requirements & analyzed emails
+    match /requirements/{reqId} {
+      allow get: if isValidId(reqId) && existing().workspaceId == 'iss_main';
+      allow list: if existing().workspaceId == 'iss_main';
+      allow create: if isValidId(reqId)
+        && isValidRequirement(incoming())
+        && incoming().id == reqId
+        && incoming().createdAt == request.time
+        && isAuthorizedOperationalWrite();
+      allow update: if isValidId(reqId)
+        && isValidRequirement(incoming())
+        && incoming().id == existing().id
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().estatus != 'FINALIZADO'
+            && incoming().keys().hasAny(['operatorAccessKey'])
+            && hasActiveOperatorKey(incoming().operatorAccessKey)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'tipo', 'buque', 'puerto', 'asunto', 'requerimiento',
+              'observaciones', 'estatus', 'fechaFin', 'tiempoRespuesta',
+              'pendingSheetsSync', 'operatorAccessKey', 'updatedBy', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(reqId) && isAdmin();
+    }
+
+    // Admin-only Finance Services
+    match /financeServices/{serviceId} {
+      allow get: if isValidId(serviceId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(serviceId)
+        && isAdmin()
+        && isValidFinanceService(incoming())
+        && incoming().id == serviceId;
+      allow delete: if isValidId(serviceId) && isAdmin();
+    }
+
+    // Admin-only Finance Movements
+    match /financeMovements/{movementId} {
+      allow get: if isValidId(movementId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(movementId)
+        && isAdmin()
+        && isValidFinanceMovement(incoming())
+        && incoming().id == movementId
+        && exists(/databases/$(database)/documents/financeServices/$(incoming().serviceId));
+      allow update: if isValidId(movementId)
+        && isAdmin()
+        && isValidFinanceMovement(incoming())
+        && incoming().id == existing().id
+        && incoming().serviceId == existing().serviceId;
+      allow delete: if isValidId(movementId) && isAdmin();
+    }
+
+    // Company Fleet Vehicles (Admin manages fleet; operational users read)
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && existing().workspaceId == 'iss_main';
+      allow list: if existing().workspaceId == 'iss_main';
+      allow create, update: if isValidId(vehicleId)
+        && isAdmin()
+        && isValidFleetVehicle(incoming())
+        && incoming().id == vehicleId;
+      allow delete: if isValidId(vehicleId) && isAdmin();
+    }
+
+    // Real-time Vehicle Trips
+    match /vehicleTrips/{tripId} {
+      allow get: if isValidId(tripId) && existing().workspaceId == 'iss_main';
+      allow list: if existing().workspaceId == 'iss_main';
+      allow create: if isValidId(tripId)
+        && isValidVehicleTrip(incoming())
+        && incoming().id == tripId
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId))
+        && isAuthorizedOperationalWrite();
+      allow update: if isValidId(tripId)
+        && isValidVehicleTrip(incoming())
+        && incoming().id == existing().id
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().vehicleId == existing().vehicleId
+        && (
+          isAdmin()
+          || (
+            incoming().keys().hasAny(['operatorAccessKey'])
+            && hasActiveOperatorKey(incoming().operatorAccessKey)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'inicio', 'fin', 'conductor', 'odoInicio', 'odoFin', 'km',
+              'motivo', 'ruta', 'observaciones', 'operatorAccessKey', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(tripId) && isAdmin();
+    }
+
+    // Real-time Fuel Fills
+    match /fuelFills/{fillId} {
+      allow get: if isValidId(fillId) && existing().workspaceId == 'iss_main';
+      allow list: if existing().workspaceId == 'iss_main';
+      allow create: if isValidId(fillId)
+        && isValidFuelFill(incoming())
+        && incoming().id == fillId
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId))
+        && isAuthorizedOperationalWrite();
+      allow update: if isValidId(fillId)
+        && isValidFuelFill(incoming())
+        && incoming().id == existing().id
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().vehicleId == existing().vehicleId
+        && (
+          isAdmin()
+          || (
+            incoming().keys().hasAny(['operatorAccessKey'])
+            && hasActiveOperatorKey(incoming().operatorAccessKey)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fecha', 'odometro', 'litros', 'importe', 'moneda', 'estacion',
+              'ticket', 'conductor', 'observaciones', 'operatorAccessKey', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(fillId) && isAdmin();
+    }
+  }
+}
