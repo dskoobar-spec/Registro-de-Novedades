@@ -660,6 +660,7 @@ export default function App() {
       <EmailAnalyzerModal
         open={emailModalOpen && permissions.canAnalyzeEmail}
         authorName={activeOperatorName}
+        knownVessels={state.vessels.map((v) => v.buque)}
         onClose={() => setEmailModalOpen(false)}
         onRegisterRequirement={(req) => {
           handleAddRequirement(req);

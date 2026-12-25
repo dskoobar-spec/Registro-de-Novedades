@@ -194,16 +194,31 @@ export interface FuelFill {
   observaciones: string;
 }
 
+export interface EmailThreadMessage {
+  index: number;
+  remitente: string;
+  fecha: string;
+  rol: 'original' | 'seguimiento' | 'ultimo';
+  resumen: string;
+  cambiosDetectados: string[];
+}
+
 export interface ParsedEmailDraft {
   tipo: string;
+  temasSecundarios?: string[];
   buque: string;
   puerto: string;
   asunto: string;
   requerimiento: string;
+  solicitudOriginal: string;
+  cambiosPosteriores: string[];
+  mensajesDetectados: number;
+  hilo: EmailThreadMessage[];
   fecha: string;
   tripulantesOn?: number;
   tripulantesOff?: number;
   confianza: 'alta' | 'media';
+  origenAnalisis?: 'local' | 'ia';
 }
 
 export type UserRole = 'public' | 'user' | 'admin';
