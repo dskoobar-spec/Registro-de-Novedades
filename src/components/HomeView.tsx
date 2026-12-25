@@ -1,0 +1,568 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  ChevronRight,
+  AlertCircle,
+  Clock,
+  Image as ImageIcon,
+  Type,
+  Users,
+  Mail,
+  Share2,
+} from 'lucide-react';
+import type {
+  AgencyDivision,
+  AppSection,
+  FinanceMovement,
+  FinanceService,
+  Requirement,
+  SiteContentConfig,
+  Vessel,
+  VesselAlert,
+} from '../types/iss.ts';
+import type { RolePermissions } from '../utils/permissions.ts';
+import { detectOperationalAlerts, getVesselStatusColor } from '../utils/maritime.ts';
+import { computeMonthlyRevenue, formatMoney } from '../utils/finance.ts';
+import { getLatestObservation } from '../utils/requirementsReport.ts';
+import { VesselStageTrack } from './VesselStageTrack.tsx';
+
+interface HomeViewProps {
+  vessels: Vessel[];
+  requirements: Requirement[];
+  financeServices: FinanceService[];
+  financeMovements: FinanceMovement[];
+  siteContent: SiteContentConfig;
+  permissions: RolePermissions;
+  activeOperatorName?: string;
+  onNavigate: (section: AppSection, division?: AgencyDivision) => void;
+  onSelectVessel: (vessel: Vessel) => void;
+  onOpenAdminStudio: (tab: 'textos' | 'fotos' | 'usuarios') => void;
+  onOpenEmailAnalyzer: () => void;
+  onOpenShareRequirements: () => void;
+}
+
+export function HomeView({
+  vessels,
+  requirements,
+  financeServices,
+  financeMovements,
+  siteContent,
+  permissions,
+  activeOperatorName,
+  onNavigate,
+  onSelectVessel,
+  onOpenAdminStudio,
+  onOpenEmailAnalyzer,
+  onOpenShareRequirements,
+}: HomeViewProps) {
+  const [vesselFilter, setVesselFilter] = useState<'todas' | 'alertas'>('todas');
+  const [divisionFilter, setDivisionFilter] = useState<'TODAS' | AgencyDivision>('TODAS');
+
+  const activeVessels = vessels.filter((v) => v.estatus !== 'Zarpó');
+  const charterCount = activeVessels.filter((v) => v.division === 'Charter Agent').length;
+  const husbandryCount = activeVessels.filter((v) => v.division === 'Husbandry Agent').length;
+
+  const openReqs = requirements.filter((r) => r.estatus === 'EN PROCESO');
+  const closedReqs = requirements.filter((r) => r.estatus === 'FINALIZADO');
+
+  const alertsByVessel = useMemo(() => {
+    const alerts = detectOperationalAlerts(vessels, new Date(2026, 11, 2, 10, 0));
+    const map = new Map<string, VesselAlert[]>();
+    for (const a of alerts) {
+      const list = map.get(a.vesselId) || [];
+      list.push(a);
+      map.set(a.vesselId, list);
+    }
+    return map;
+  }, [vessels]);
+
+  const divisionScopedVessels =
+    divisionFilter === 'TODAS'
+      ? activeVessels
+      : activeVessels.filter((v) => v.division === divisionFilter);
+
+  const vesselsWithAlertCount = divisionScopedVessels.filter((v) => alertsByVessel.has(v.id)).length;
+  const displayedVessels =
+    vesselFilter === 'alertas'
+      ? divisionScopedVessels.filter((v) => alertsByVessel.has(v.id))
+      : divisionScopedVessels;
+
+  const currentMonth = '2026-12';
+  const monthlyRev = computeMonthlyRevenue(financeServices, financeMovements, currentMonth);
+
+  const rawDate = new Intl.DateTimeFormat('es-MX', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(2026, 11, 2));
+  const todayFormatted = rawDate.charAt(0).toUpperCase() + rawDate.slice(1);
+
+  return (
+    <div className="bg-white">
+      {/* Contextual Role Bar (Admin CMS shortcuts or Operator bar; Public stays completely clean) */}
+      {permissions.canEditSiteContent && (
+        <div className="border-b border-[#e8e8ed] bg-[#f5f5f7]">
+          <div className="mx-auto max-w-[1200px] px-5 py-2.5 lg:px-8 flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
+            <span className="font-medium text-[#1d1d1f]">
+              Modo Administrador · Puedes editar textos, fotografías, usuarios y todos los registros.
+            </span>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => onOpenAdminStudio('textos')}
+                className="inline-flex items-center gap-1.5 font-medium text-[#0071e3] hover:underline"
+              >
+                <Type className="h-3.5 w-3.5" /> Editar textos
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAdminStudio('fotos')}
+                className="inline-flex items-center gap-1.5 font-medium text-[#0071e3] hover:underline"
+              >
+                <ImageIcon className="h-3.5 w-3.5" /> Cambiar fotos
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAdminStudio('usuarios')}
+                className="inline-flex items-center gap-1.5 font-medium text-[#0071e3] hover:underline"
+              >
+                <Users className="h-3.5 w-3.5" /> Usuarios
+              </button>
+              <button
+                type="button"
+                onClick={onOpenEmailAnalyzer}
+                className="inline-flex items-center gap-1.5 font-medium text-[#1d1d1f] hover:text-[#0071e3]"
+              >
+                <Mail className="h-3.5 w-3.5" /> Analizar correo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {permissions.role === 'user' && (
+        <div className="border-b border-[#e8e8ed] bg-[#f5f5f7]">
+          <div className="mx-auto max-w-[1200px] px-5 py-2.5 lg:px-8 flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
+            <span className="text-[#1d1d1f]">
+              Operador activo: <strong>{activeOperatorName || 'Operaciones ISS'}</strong> · Captura de bitácoras, correos y recorridos habilitada.
+            </span>
+            <button
+              type="button"
+              onClick={onOpenEmailAnalyzer}
+              className="inline-flex items-center gap-1.5 font-medium text-[#0071e3] hover:underline"
+            >
+              <Mail className="h-3.5 w-3.5" /> Pegar y analizar correo
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Apple-style Editorial Hero */}
+      <section className="relative mx-auto max-w-[1200px] px-5 pt-6 pb-10 lg:px-8 lg:pt-8">
+        <div className="relative overflow-hidden rounded-[28px] bg-[#0f1724] min-h-[430px] lg:min-h-[480px] flex items-end">
+          <img
+            src={siteContent.heroImage}
+            alt="Portada operativa marítima"
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 h-full w-full object-cover object-center"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(95deg, rgba(11,18,30,0.86) 0%, rgba(11,18,30,0.58) 50%, rgba(11,18,30,0.16) 100%)',
+            }}
+          />
+          <div className="relative z-10 w-full max-w-2xl px-7 py-10 sm:px-12 sm:py-14">
+            <p className="text-[13px] font-medium tracking-[0.02em] text-white/75">
+              {siteContent.heroEyebrow} · {todayFormatted}
+            </p>
+            <h1 className="mt-3 font-display text-[clamp(2.25rem,4.4vw,3.4rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-white text-balance">
+              {siteContent.heroTitle}
+            </h1>
+            <p className="mt-4 max-w-xl text-[16px] leading-[1.55] text-white/80">
+              {siteContent.heroSubtitle}
+            </p>
+            <div className="mt-8 flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => onNavigate('operaciones', 'Charter Agent')}
+                className="inline-flex items-center gap-2 rounded-full bg-[#0071e3] px-6 py-3 text-[14px] font-medium text-white whitespace-nowrap transition-colors hover:bg-[#0077ed]"
+              >
+                {siteContent.heroPrimaryCta}
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('requerimientos')}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/14 px-6 py-3 text-[14px] font-medium text-white backdrop-blur-md whitespace-nowrap transition-colors hover:bg-white/22"
+              >
+                {siteContent.heroSecondaryCta}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 4-Column Executive Metrics Strip (Centered Presentation) */}
+        <div className="mt-10 grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[#e8e8ed] border-y border-[#e8e8ed] py-7">
+          <div className="flex flex-col items-center justify-center px-4 py-3 text-center lg:py-0 lg:px-6">
+            <p className="text-[12px] font-medium text-[#6e6e73]">Buques activos</p>
+            <p className="mt-1.5 font-display text-[36px] font-semibold leading-none tracking-[-0.03em] text-[#1d1d1f] tabular-nums">
+              {activeVessels.length}
+            </p>
+            <p className="mt-2 text-[13px] text-[#6e6e73] tabular-nums">
+              {charterCount} Charter · {husbandryCount} Husbandry
+            </p>
+          </div>
+          <div className="flex flex-col items-center justify-center px-4 py-3 text-center lg:py-0 lg:px-6">
+            <p className="text-[12px] font-medium text-[#6e6e73]">Requerimientos abiertos</p>
+            <p className="mt-1.5 font-display text-[36px] font-semibold leading-none tracking-[-0.03em] text-[#1d1d1f] tabular-nums">
+              {openReqs.length}
+            </p>
+            <p className="mt-2 text-[13px] text-[#6e6e73]">En seguimiento operativo</p>
+          </div>
+          <div className="flex flex-col items-center justify-center px-4 py-3 text-center lg:py-0 lg:px-6">
+            <p className="text-[12px] font-medium text-[#6e6e73]">Requerimientos cerrados</p>
+            <p className="mt-1.5 font-display text-[36px] font-semibold leading-none tracking-[-0.03em] text-[#1d1d1f] tabular-nums">
+              {closedReqs.length}
+            </p>
+            <p className="mt-2 text-[13px] text-[#6e6e73]">Con tiempo de respuesta medido</p>
+          </div>
+          <div className="flex flex-col items-center justify-center px-4 py-3 text-center lg:py-0 lg:px-6">
+            <p className="text-[12px] font-medium text-[#6e6e73]">Expedientes financieros</p>
+            <p className="mt-1.5 font-display text-[36px] font-semibold leading-none tracking-[-0.03em] text-[#1d1d1f] tabular-nums">
+              {financeServices.length}
+            </p>
+            <p className="mt-2 text-[13px] text-[#6e6e73] tabular-nums">
+              {financeServices.filter((s) => s.estado !== 'CERRADO').length} en curso · {financeServices.filter((s) => s.estado === 'CERRADO').length} cerrados
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Redesigned Section 1: Escalas en seguimiento — Apple-style Visual Vessel Board */}
+      <section className="border-t border-[#e8e8ed] bg-[#f5f5f7] py-14">
+        <div className="mx-auto max-w-[1200px] px-5 lg:px-8">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <p className="text-[12.5px] font-medium text-[#6e6e73]">Control Marítimo en Curso</p>
+              <h2 className="mt-1 font-display text-[28px] sm:text-[32px] font-semibold tracking-[-0.025em] text-[#1d1d1f]">
+                Escalas en seguimiento
+              </h2>
+              <p className="mt-1.5 text-[14.5px] text-[#6e6e73]">
+                Avance operativo por buque, programación ETA / ETB / ETD y alertas dentro de las próximas 36 horas.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div className="inline-flex rounded-full bg-white p-1 border border-[#e8e8ed]">
+                {(
+                  [
+                    { id: 'TODAS', label: 'Todas' },
+                    { id: 'Charter Agent', label: 'Charter' },
+                    { id: 'Husbandry Agent', label: 'Husbandry' },
+                  ] as const
+                ).map((div) => (
+                  <button
+                    key={div.id}
+                    type="button"
+                    onClick={() => setDivisionFilter(div.id)}
+                    className={`rounded-full px-3 py-1 text-[12px] font-medium whitespace-nowrap transition-colors ${
+                      divisionFilter === div.id
+                        ? 'bg-[#1d1d1f] text-white'
+                        : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                    }`}
+                  >
+                    {div.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="inline-flex rounded-full bg-white p-1 border border-[#e8e8ed]">
+                <button
+                  type="button"
+                  onClick={() => setVesselFilter('todas')}
+                  className={`rounded-full px-3 py-1 text-[12px] font-medium tabular-nums whitespace-nowrap transition-colors ${
+                    vesselFilter === 'todas'
+                      ? 'bg-[#0071e3] text-white'
+                      : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                  }`}
+                >
+                  Activas ({divisionScopedVessels.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVesselFilter('alertas')}
+                  className={`rounded-full px-3 py-1 text-[12px] font-medium tabular-nums whitespace-nowrap transition-colors ${
+                    vesselFilter === 'alertas'
+                      ? 'bg-[#0071e3] text-white'
+                      : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                  }`}
+                >
+                  Ventana 36 h ({vesselsWithAlertCount})
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('operaciones')}
+                className="inline-flex items-center gap-0.5 pl-1 text-[13px] font-medium text-[#0071e3] hover:underline whitespace-nowrap shrink-0"
+              >
+                Ver flota <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {displayedVessels.length > 0 ? (
+            <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {displayedVessels.map((v) => {
+                const vAlerts = alertsByVessel.get(v.id) || [];
+                const topAlert = vAlerts[0];
+                const alertSummary = vAlerts
+                  .map((a) => (a.nivel === 'tbc' ? `${a.campo} por confirmar` : a.mensaje))
+                  .join(' · ');
+                const { text: statusTextColor } = getVesselStatusColor(v.estatus);
+
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => onSelectVessel(v)}
+                    className="group flex flex-col justify-between rounded-[22px] border border-[#e8e8ed] bg-white p-6 text-left transition-all duration-150 hover:border-[#d2d2d7] hover:-translate-y-0.5"
+                  >
+                    <div>
+                      {/* Top Metadata Row */}
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <span className={`font-semibold ${statusTextColor}`}>{v.estatus}</span>
+                        <span className="font-mono-num text-[#86868b]">{v.job}</span>
+                      </div>
+
+                      {/* Vessel Title & Port */}
+                      <h3 className="mt-2.5 font-display text-[19px] font-semibold tracking-[-0.02em] text-[#1d1d1f] group-hover:text-[#0071e3] transition-colors">
+                        {v.buque}
+                      </h3>
+                      <p className="mt-1 text-[13.5px] text-[#6e6e73] truncate">
+                        {v.puerto} · {v.terminal}
+                      </p>
+                      <p className="mt-1.5 text-[12.5px] text-[#1d1d1f]/80 truncate">
+                        {v.division} · {v.operacion}
+                      </p>
+
+                      {/* 6-Step Visual Maritime Stage Track */}
+                      <div className="mt-5">
+                        <VesselStageTrack status={v.estatus} compact />
+                      </div>
+                    </div>
+
+                    {/* Schedule & Alert Footer */}
+                    <div className="mt-5 border-t border-[#e8e8ed] pt-4">
+                      <div className="grid grid-cols-3 gap-2 text-[11.5px]">
+                        <div>
+                          <span className="block text-[#86868b]">ETA</span>
+                          <span className="mt-0.5 block font-mono-num font-medium text-[#1d1d1f] truncate">
+                            {v.eta === 'TBC' ? 'TBC' : v.eta.slice(5, 16)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[#86868b]">ETB</span>
+                          <span className="mt-0.5 block font-mono-num font-medium text-[#1d1d1f] truncate">
+                            {v.etb === 'TBC' ? 'TBC' : v.etb.slice(5, 16)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[#86868b]">ETD</span>
+                          <span className="mt-0.5 block font-mono-num font-medium text-[#1d1d1f] truncate">
+                            {v.etd === 'TBC' ? 'TBC' : v.etd.slice(5, 16)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {topAlert && (
+                        <div
+                          className={`mt-3.5 flex items-center justify-between gap-2 border-t border-[#f0f0f5] pt-3 text-[12px] font-medium tabular-nums ${
+                            topAlert.nivel === 'vencido'
+                              ? 'text-[#dc2626]'
+                              : topAlert.nivel === 'proximo'
+                                ? 'text-[#b45309]'
+                                : 'text-[#6e6e73]'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{alertSummary}</span>
+                          </span>
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60 transition-transform group-hover:translate-x-0.5" />
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mt-8 rounded-2xl border border-[#e8e8ed] bg-white px-6 py-12 text-center">
+              <p className="text-[14.5px] font-medium text-[#1d1d1f]">
+                No hay escalas que coincidan con el filtro seleccionado.
+              </p>
+              <p className="mt-1 text-[13px] text-[#6e6e73]">
+                Cambia la división o selecciona Activas para ver toda la operación portuaria.
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Redesigned Section 2: Requerimientos activos — Visual Action Deck with Direct Share Button */}
+      <section className="border-t border-[#e8e8ed] bg-white py-14">
+        <div className="mx-auto max-w-[1200px] px-5 lg:px-8">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-[12.5px] font-medium text-[#6e6e73]">Mesa de Operaciones</p>
+              <h2 className="mt-1 font-display text-[28px] sm:text-[32px] font-semibold tracking-[-0.025em] text-[#1d1d1f]">
+                Requerimientos activos
+              </h2>
+              <p className="mt-1.5 text-[14.5px] text-[#6e6e73]">
+                Solicitudes abiertas listas para seguimiento diario o envío estructurado por WhatsApp y Teams.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenShareRequirements}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1d1d1f] px-4 py-2 text-[13px] font-medium text-white whitespace-nowrap transition-colors hover:bg-black"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                Compartir reporte
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('requerimientos')}
+                className="inline-flex items-center gap-0.5 text-[13.5px] font-medium text-[#0071e3] hover:underline whitespace-nowrap shrink-0"
+              >
+                Abrir registro completo <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {openReqs.length > 0 ? (
+            <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {openReqs.map((req) => {
+                const latestNote = getLatestObservation(req.observaciones);
+                return (
+                  <button
+                    key={req.id}
+                    type="button"
+                    onClick={() => onNavigate('requerimientos')}
+                    className="group flex flex-col justify-between rounded-[22px] border border-[#e8e8ed] bg-[#fbfbfd] p-6 text-left transition-all duration-150 hover:border-[#d2d2d7] hover:bg-white hover:-translate-y-0.5"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <span className="font-semibold text-[#0071e3]">{req.tipo}</span>
+                        <span className="inline-flex items-center gap-1 font-mono-num text-[#6e6e73]">
+                          <Clock className="h-3 w-3" />
+                          {req.fecha}
+                        </span>
+                      </div>
+
+                      <h3 className="mt-2.5 font-display text-[17px] font-semibold leading-snug tracking-[-0.015em] text-[#1d1d1f] group-hover:text-[#0071e3] transition-colors">
+                        {req.asunto}
+                      </h3>
+
+                      <p className="mt-1.5 text-[13px] font-medium text-[#424245]">
+                        {req.buque} <span className="text-[#86868b] font-normal">· {req.puerto}</span>
+                      </p>
+
+                      <p className="mt-2.5 text-[13px] leading-relaxed text-[#6e6e73] line-clamp-2">
+                        {req.requerimiento}
+                      </p>
+                    </div>
+
+                    <div className="mt-5 border-t border-[#e8e8ed] pt-3.5">
+                      {latestNote ? (
+                        <p className="text-[12px] text-[#6e6e73] truncate">
+                          <span className="font-medium text-[#1d1d1f]">Última nota:</span> {latestNote}
+                        </p>
+                      ) : (
+                        <p className="text-[12px] text-[#86868b]">Sin observaciones registradas aún</p>
+                      )}
+                      <div className="mt-2 flex items-center justify-between text-[12px]">
+                        <span className="font-mono-num text-[#86868b]">{req.id}</span>
+                        <span className="font-medium text-[#b45309]">En proceso</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mt-8 rounded-2xl border border-[#e8e8ed] bg-[#f5f5f7]/60 px-6 py-12 text-center">
+              <p className="text-[14.5px] font-medium text-[#1d1d1f]">
+                Todos los requerimientos registrados están cerrados.
+              </p>
+              <p className="mt-1 text-[13px] text-[#6e6e73]">
+                Puedes consultar el historial completo o compartir el consolidado desde el registro.
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Compact Dark Obsidian Revenue & Finance Executive Showcase */}
+      <section className="border-t border-[#e8e8ed] bg-[#f5f5f7] py-14">
+        <div className="mx-auto max-w-[1200px] px-5 lg:px-8">
+          <div className="rounded-[24px] bg-[#1d1d1f] p-8 sm:p-10 text-white">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+              <div className="lg:col-span-6">
+                <p className="text-[12.5px] font-medium text-white/60">{siteContent.financeTag}</p>
+                <h2 className="mt-1.5 font-display text-[28px] font-semibold tracking-[-0.02em] text-white">
+                  {siteContent.financeTitle}
+                </h2>
+                <p className="mt-2.5 text-[14.5px] leading-relaxed text-white/75">
+                  {siteContent.financeDescription}
+                </p>
+                <div className="mt-6 flex flex-wrap gap-3.5">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('finanzas')}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#0071e3] px-5 py-2.5 text-[13.5px] font-medium text-white whitespace-nowrap transition-colors hover:bg-[#0077ed]"
+                  >
+                    Abrir Finanzas <ArrowRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('metricas')}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-5 py-2.5 text-[13.5px] font-medium text-white whitespace-nowrap transition-colors hover:bg-white/18"
+                  >
+                    Ver métricas mensuales
+                  </button>
+                </div>
+              </div>
+              <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="rounded-2xl bg-white/8 border border-white/10 p-5">
+                  <p className="text-[12px] text-white/60">Revenue Diciembre · USD</p>
+                  <p className="mt-2 font-mono-num text-[24px] font-semibold text-white">
+                    {formatMoney(monthlyRev.general.USD.revenue, 'USD')}
+                  </p>
+                  <p className="mt-1.5 text-[12.5px] text-white/60 tabular-nums">
+                    {monthlyRev.general.USD.count} expedientes activos en mes
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white/8 border border-white/10 p-5">
+                  <p className="text-[12px] text-white/60">Revenue Diciembre · MXN</p>
+                  <p className="mt-2 font-mono-num text-[24px] font-semibold text-white">
+                    {formatMoney(monthlyRev.general.MXN.revenue, 'MXN')}
+                  </p>
+                  <p className="mt-1.5 text-[12.5px] text-white/60 tabular-nums">
+                    {monthlyRev.general.MXN.count} expediente activo en mes
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "ISS Marine Operations",
+  "description": "Plataforma integral de operaciones marítimas, requerimientos, desempeño, control vehicular y finanzas para ISS Marine Services México.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

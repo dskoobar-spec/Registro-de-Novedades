@@ -1,0 +1,561 @@
+// ==========================================
+// CONFIGURACIÓN DE CORREOS PARA ALERTAS
+// ==========================================
+const CORREOS_DESTINO = "dskoobar@gmail.com";
+// OPCIONAL: Pega tu API Key gratuita de https://aistudio.google.com/apikey
+// Con esto la IA resumirá cualquier correo marítimo con precisión.
+// Si la dejas vacía "", utilizará el motor semántico marítimo integrado.
+const GEMINI_API_KEY = ""; 
+const CONFIG_BARCOS = {
+  HOJA_NOMBRE: "Control Marítimo", 
+  FILA_INICIO: 2, 
+  COL_BUQUE: 2, 
+  COL_PUERTO: 3, 
+  COL_TERMINAL: 4, 
+  COL_ESTATUS: 5, 
+  COL_TIPO_AG: 6, 
+  COL_TRB: 7, 
+  COL_IMO: 8, 
+  COL_LOA: 9, 
+  COL_BEAM: 10, 
+  COL_PDA: 11, 
+  COL_JOB: 12, 
+  COL_DA_DESK: 13, 
+  COL_CATEGORIA: 14, 
+  COL_OPERACION: 15, 
+  COL_PRODUCTO: 16, 
+  COL_ETA: 17, 
+  COL_ETB: 18, 
+  COL_ETD: 19, 
+  COL_ANTICIPO: 20, 
+  COL_SISTEMA: 21, 
+  COL_BITACORA: 22
+};
+const CONFIG_REQ = {
+  HOJA_NOMBRE: "Registro General",
+  FILA_INICIO: 2,
+  COL_STATUS: 2,          // Columna B
+  COL_FECHA_RECEP: 3,     // Columna C
+  COL_FECHA_FIN: 4,       // Columna D
+  COL_TIEMPO_RESP: 5,     // Columna E
+  COL_TIPO: 6,            // Columna F
+  COL_ASUNTO: 7,          // Columna G (Mayúsculas)
+  COL_REQ: 8,             // Columna H (Contexto claro en mayúsculas)
+  COL_OBS_HISTORIAL: 9,   // Columna I (Bitácora limpia)
+  COL_OBS_NUEVA: 10       // Columna J (Nueva observación)
+};
+// ==============================================================================
+// DISPARADORES PRINCIPALES DE GOOGLE SHEETS
+// ==============================================================================
+function onOpen() {
+  const ui = SpreadsheetApp.getUi();
+  ui.createMenu('⚓ SOF Buques')
+    .addItem('🖥️ Abrir Dashboard en Tiempo Real', 'abrirDashboardFlotante')
+    .addSeparator()
+    .addItem('🔔 Ejecutar Verificación de Alertas', 'verificarAlertasTiemposMaritimos')
+    .addToUi();
+  verificarAlertasTiemposMaritimos();
+}
+function onEdit(e) {
+  alEditarCelda(e);
+}
+// ==============================================================================
+// PLANTILLA DE CORREO PROFESIONAL (HTML)
+// ==============================================================================
+function generarPlantillaCorreoHTML(buque, puerto, operacion, producto, tipo, estado, fechaActual) {
+  let accionStr = estado === "próxima a vencer" ? `una <b>${tipo}</b> próxima a vencer` : `una <b>${tipo}</b> vencida`;
+  let fechaStr = `<b>Fecha ${tipo}:</b> ${fechaActual}`;
+  operacion = operacion ? operacion : "No especificada";
+  producto = producto ? producto : "Sin producto";
+  return `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; font-size: 14px; color: #1e293b; line-height: 1.6; max-width: 650px; border: 1px solid #e2e8f0; padding: 25px; border-radius: 8px;">
+      <p>Estimado Equipo ISS Coatzacoalcos,</p>
+      <p>Buen día.</p>
+      <p>Por medio del presente informamos que el buque <b>${buque}</b>, con destino al puerto de <b>${puerto}</b> para operaciones de <b>${operacion}</b>, presenta ${accionStr}:</p>
+      <div style="background-color: #f8fafc; padding: 15px 20px; border-left: 4px solid #0f172a; margin: 20px 0; border-radius: 4px;">
+        <div style="margin-bottom: 8px;"><b>Buque:</b> MT ${buque}</div>
+        <div style="margin-bottom: 8px;"><b>Operación:</b> ${operacion} de ${producto}</div>
+        <div style="margin-bottom: 8px;"><b>Puerto:</b> ${puerto}</div>
+        <div>${fechaStr}</div>
+      </div>
+      <p>Agradeceremos validar esta información y proceder con la debida actualización dentro del sistema OPTIC, a fin de mantener el correcto control operativo y seguimiento de la escala.</p>
+      <p style="margin-bottom: 5px;">Agradeciendo de antemano su oportuna colaboración y apoyo.</p>
+      <p style="margin-top: 5px;">Saludos cordiales,</p>
+    </div>
+  `;
+}
+// ==============================================================================
+// EXTRACCIÓN EXACTA DE FECHA DEL CORREO
+// ==============================================================================
+function extraerFechaExactaCorreo(texto) {
+  const matchOn = texto.match(/on\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})\s+(\d{1,2}):(\d{2})/i);
+  if (matchOn) {
+    const meses = {
+      JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11,
+      ENE: 0, ABR: 3, AGO: 7, DIC: 11
+    };
+    const mesStr = matchOn[1].toUpperCase().substring(0, 3);
+    const mes = meses[mesStr] !== undefined ? meses[mesStr] : 0;
+    const dia = parseInt(matchOn[2], 10);
+    const anio = parseInt(matchOn[3], 10);
+    const hora = parseInt(matchOn[4], 10);
+    const min = parseInt(matchOn[5], 10);
+    return new Date(anio, mes, dia, hora, min);
+  }
+  const matchDateHeader = texto.match(/(?:Date|Fecha):\s*([^\n\r]+)/i);
+  if (matchDateHeader) {
+    const d = new Date(matchDateHeader[1]);
+    if (!isNaN(d.getTime())) return d;
+  }
+  return new Date();
+}
+// ==============================================================================
+// LLAMADA OPCIONAL A GEMINI AI PARA RESÚMENES
+// ==============================================================================
+function consultarGeminiAI(textoCorreo) {
+  if (!GEMINI_API_KEY || GEMINI_API_KEY.trim() === "") return null;
+  try {
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" + GEMINI_API_KEY.trim();
+    const prompt = "Eres un asistente de operaciones para una agencia naviera (ISS). Lee este correo operativo y extrae: " +
+                   "1. 'asunto': El asunto real en MAYÚSCULAS sin prefijos como From o Sedna. " +
+                   "2. 'tipo': Una categoría concisa en MAYÚSCULAS (ej. LOGÍSTICA / ENTREGA, ASISTENCIA MÉDICA, CAMBIO TRIPULACIÓN, INSPECCIÓN SUBMARINA, OPERACIONES CRUCEROS, COTIZACIÓN PDA). " +
+                   "3. 'requerimiento': Una descripción concisa, directa y profesional de qué se solicita o de qué trata el correo, en español y MAYÚSCULAS (ej. 'SOLICITAN INSTRUCCIONES ACTUALIZADAS DE ENTREGA Y CONFIRMACIÓN DE DIRECCIÓN DE ENVÍO DE MATERIALES BWTS (EN ESPERA DE RFC) PARA EL BUQUE PIS BALI EN GUAYMAS'). " +
+                   "Devuelve ÚNICAMENTE un JSON con esas 3 claves:\n\n" + textoCorreo;
+    const payload = {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.1, responseMimeType: "application/json" }
+    };
+    const res = UrlFetchApp.fetch(url, {
+      method: "post",
+      contentType: "application/json",
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    });
+    const json = JSON.parse(res.getContentText());
+    if (json.candidates && json.candidates.length > 0) {
+      const respTexto = json.candidates[0].content.parts[0].text;
+      return JSON.parse(respTexto);
+    }
+  } catch (err) { }
+  return null;
+}
+// ==============================================================================
+// MOTOR DE ANÁLISIS DE CONTEXTO MARÍTIMO
+// ==============================================================================
+function analizarContextoCorreo(textoOriginal) {
+  // 1. Intento con IA si se configuró la API Key
+  const resultadoIA = consultarGeminiAI(textoOriginal);
+  if (resultadoIA && resultadoIA.requerimiento) {
+    return {
+      asunto: (resultadoIA.asunto || "").toUpperCase().trim(),
+      fechaRecepcion: extraerFechaExactaCorreo(textoOriginal),
+      tipo: (resultadoIA.tipo || "OPERACIONES").toUpperCase().trim(),
+      requerimiento: resultadoIA.requerimiento.toUpperCase().trim()
+    };
+  }
+  // 2. Motor semántico marítimo nativo
+  let textoPlano = textoOriginal.replace(/\u00a0/g, " ").replace(/[\r\n]+/g, "\n");
+  let lineas = textoPlano.split("\n").map(l => l.trim()).filter(l => l.length > 0);
+  // A. Extraer Asunto exacto
+  let asunto = "";
+  let matchAsunto = textoPlano.match(/^([\s\S]*?)(?=\s*(?:From|De)\b|\s*on\s+[A-Za-z]{3}\s+\d{1,2})/i);
+  if (matchAsunto && matchAsunto[1].trim().length > 3) {
+    asunto = matchAsunto[1].trim();
+  } else {
+    asunto = lineas[0].replace(/^(?:Subject|Asunto):\s*/i, "").trim();
+  }
+  asunto = asunto.replace(/^(?:Subject|Asunto):\s*/i, "").trim().toUpperCase();
+  let fechaRecepcion = extraerFechaExactaCorreo(textoPlano);
+  let corpus = textoPlano.toLowerCase();
+  // B. Detección de buque
+  let buque = "";
+  if (corpus.includes("pis bali") || corpus.includes("pisa bali")) buque = "PIS BALI";
+  else if (corpus.includes("del monte harvester")) buque = "DEL MONTE HARVESTER";
+  else if (corpus.includes("villa vie") || corpus.includes("odyssey")) buque = "VILLA VIE ODYSSEY";
+  else if (corpus.includes("occitan pessac")) buque = "OCCITAN PESSAC";
+  else if (corpus.includes("monza")) buque = "MV MONZA";
+  else if (corpus.includes("rcc shanghai")) buque = "MV RCC SHANGHAI";
+  else if (corpus.includes("atlantic larch")) buque = "ATLANTIC LARCH";
+  // C. Detección de puertos
+  let listaPuertos = [
+    "la paz", "guaymas", "cabo san lucas", "zihuatanejo", "ensenada", "mazatlan", 
+    "mazatlán", "lazaro cardenas", "lázaro cárdenas", "costa maya", "cozumel", 
+    "coatzacoalcos", "puerto vallarta", "dos bocas", "manzanillo", "veracruz", "altamira", "tampico"
+  ];
+  let puertosDetectados = [];
+  listaPuertos.forEach(p => {
+    if (corpus.includes(p)) puertosDetectados.push(p.toUpperCase());
+  });
+  let puertoStr = puertosDetectados.length > 0 ? puertosDetectados.join(", ") : "";
+  let tipo = "OPERACIONES";
+  let resumen = "";
+  // ============================================================================
+  // REGLAS SEMÁNTICAS OPERATIVAS
+  // ============================================================================
+  // 1. INSTRUCCIONES DE ENTREGA / MATERIALES / BWTS / RFC / TECHCROSS (Ejemplo: PIS BALI)
+  if (corpus.includes("delivery instruction") || corpus.includes("bwts") || corpus.includes("techcross") || (corpus.includes("rfc") && corpus.includes("delivery"))) {
+    tipo = "LOGÍSTICA / ENTREGA DE MATERIALES";
+    resumen = "SOLICITAN INSTRUCCIONES ACTUALIZADAS DE ENTREGA Y CONFIRMACIÓN DE DIRECCIÓN DE ENVÍO DE MATERIALES BWTS (EN ESPERA DE RFC MEXICANO)" + 
+              (puertoStr ? " EN " + puertoStr : "") + (buque ? " PARA EL BUQUE " + buque : "") + ".";
+  }
+  // 2. ASISTENCIA MÉDICA / FIT TO FLY / HOSPITAL / REPATRIACIÓN (Ejemplo: Del Monte Harvester)
+  else if (corpus.includes("medical assistance") || corpus.includes("fit to fly") || corpus.includes("hospital") || corpus.includes("repatriation flights")) {
+    tipo = "ASISTENCIA MÉDICA / REPATRIACIÓN";
+    resumen = "ASISTENCIA MÉDICA A TRIPULANTE: PENDIENTE EMISIÓN DE CERTIFICADO FIT TO FLY PARA COORDINACIÓN DE VUELOS DE REPATRIACIÓN" + 
+              (puertoStr ? " EN " + puertoStr : "") + (buque ? " DEL BUQUE " + buque : "") + ".";
+  }
+  // 3. INSPECCIÓN SUBMARINA / UWHI / BUCEO
+  else if (corpus.includes("uwhi") || corpus.includes("underwater") || corpus.includes("diving") || corpus.includes("inspeccion submarina")) {
+    tipo = "INSPECCIÓN SUBMARINA / UWHI";
+    resumen = "SOLICITUD DE COSTOS PARA TRABAJOS DE INSPECCIÓN SUBMARINA (UWHI)" + 
+              (puertoStr ? " EN PUERTOS DE " + puertoStr : "") + (buque ? " PARA " + buque : "") + ".";
+  }
+  // 4. CONSULTA DE ESTATUS / ACTUALIZACIÓN DE ESCALAS (Ejemplo: Zihuatanejo / Costa Maya)
+  else if (corpus.includes("update on") || corpus.includes("pending confirmation") || corpus.includes("await confirmation")) {
+    tipo = "ESTATUS / CONFIRMACIÓN";
+    resumen = "SOLICITAN ESTATUS Y ACTUALIZACIÓN DE CONFIRMACIÓN PENDIENTE DE ESCALA" + 
+              (puertoStr ? " EN " + puertoStr : "") + (buque ? " PARA EL CRUCERO " + buque : "") + ".";
+  }
+  // 5. PERNOCTE / OVERNIGHT CRUCEROS
+  else if (corpus.includes("overnight") || corpus.includes("pernocte") || corpus.includes("extended port stay")) {
+    tipo = "OPERACIONES CRUCEROS";
+    resumen = "SOLICITAN VIABILIDAD Y GESTIÓN DE PERMISOS PARA PERNOCTE (OVERNIGHT STAY) SIN ATRAQUE" + 
+              (puertoStr ? " EN " + puertoStr : "") + (buque ? " PARA " + buque : "") + ".";
+  }
+  // 6. CAMBIO DE TRIPULACIÓN
+  else if (corpus.includes("crew change") || corpus.includes("tripulacion") || corpus.includes("crewing") || corpus.includes("on-signer")) {
+    tipo = "CAMBIO TRIPULACIÓN";
+    resumen = "COORDINACIÓN DE CAMBIO DE TRIPULACIÓN, TRÁMITES MIGRATORIOS Y LOGÍSTICA DE TRASLADO" + 
+              (puertoStr ? " EN " + puertoStr : "") + (buque ? " PARA " + buque : "") + ".";
+  }
+  // 7. AUDITORÍAS / INSPECCIONES
+  else if (corpus.includes("audit") || corpus.includes("auditor") || corpus.includes("ism") || corpus.includes("isps")) {
+    tipo = "AUDITORÍA / INSPECCIÓN";
+    resumen = "SOLICITUD DE ASISTENCIA PARA AUDITORÍA ISM/ISPS (PROSPECTOS DE ATRAQUE, VISAS Y FORMALIDADES DE ABORDAJE)" + 
+              (puertoStr ? " EN " + puertoStr : "") + (buque ? " EN " + buque : "") + ".";
+  }
+  // 8. REFACCIONES / ADUANA
+  else if (corpus.includes("spare parts") || corpus.includes("spares") || corpus.includes("refacciones") || corpus.includes("repuestos")) {
+    tipo = "SPARE PARTS / ADUANA";
+    resumen = "LOGÍSTICA Y DESPACHO ADUANAL DE REFACCIONES (SPARE PARTS)" + 
+              (puertoStr ? " EN PUERTOS DE " + puertoStr : "") + ".";
+  }
+  // 9. BARCAZA / RESTRICCIONES / PDA / BUNKER
+  else if (corpus.includes("barge") || (corpus.includes("restrictions") && corpus.includes("bunker"))) {
+    tipo = "COTIZACIÓN PDA / LOGÍSTICA";
+    resumen = "CONFIRMACIÓN DE RESTRICCIONES PORTUARIAS PARA BARCAZA, FACTIBILIDAD DE SUMINISTRO Y COTIZACIÓN PDA" + 
+              (puertoStr ? " EN " + puertoStr : "") + ".";
+  }
+  // 10. PDA GENERAL
+  else if (corpus.includes("pda") || corpus.includes("proforma")) {
+    tipo = "COTIZACIÓN PDA";
+    resumen = "SOLICITUD DE COTIZACIÓN DE CUENTA PROFORMA (PDA) Y GASTOS DE ESCALA" + 
+              (puertoStr ? " EN " + puertoStr : "") + (buque ? " PARA " + buque : "") + ".";
+  }
+  // 11. Fallback analítico de la petición
+  else {
+    let oracionPeticion = lineas.find(l => 
+      l.match(/(?:please|kindly|could you|solicitamos|requerimos|favor de|cost for|quote|advise|clarify)/i) &&
+      !l.match(/^(?:from|to|cc|date|dear|good day|saludos|regards)/i) &&
+      l.length > 15
+    );
+    if (oracionPeticion) {
+      resumen = "SOLICITUD: " + oracionPeticion.replace(/^(?:please|kindly|could you kindly|could you please|dear [^\n]+,?\s*)/i, "").trim().substring(0, 160) + ".";
+    } else {
+      resumen = "SEGUIMIENTO OPERATIVO Y ATENCIÓN DE ESCALA PORTUARIA" + (puertoStr ? " EN " + puertoStr : "") + ".";
+    }
+  }
+  return {
+    asunto: asunto.toUpperCase(),
+    fechaRecepcion: fechaRecepcion,
+    tipo: tipo.toUpperCase(),
+    requerimiento: resumen.toUpperCase()
+  };
+}
+// ==============================================================================
+// ENCONTRAR PRIMERA FILA LIBRE REAL (INICIA EN FILA 2)
+// ==============================================================================
+function obtenerPrimeraFilaDisponible(hoja) {
+  const maxFilas = hoja.getMaxRows();
+  if (maxFilas < CONFIG_REQ.FILA_INICIO) return CONFIG_REQ.FILA_INICIO;
+  const valores = hoja.getRange(
+    CONFIG_REQ.FILA_INICIO, 
+    CONFIG_REQ.COL_STATUS, 
+    maxFilas - CONFIG_REQ.FILA_INICIO + 1, 
+    (CONFIG_REQ.COL_ASUNTO - CONFIG_REQ.COL_STATUS + 1)
+  ).getValues();
+  const colAsuntoOffset = CONFIG_REQ.COL_ASUNTO - CONFIG_REQ.COL_STATUS;
+  for (let i = 0; i < valores.length; i++) {
+    const status = String(valores[i][0]).trim();
+    const asunto = String(valores[i][colAsuntoOffset]).trim();
+    if (status === "" && asunto === "") {
+      return CONFIG_REQ.FILA_INICIO + i;
+    }
+  }
+  return maxFilas + 1;
+}
+// ==============================================================================
+// LÓGICA DE EDICIÓN INSTANTÁNEA (alEditarCelda)
+// ==============================================================================
+function alEditarCelda(e) {
+  if (!e) return;
+  const sheet = e.source.getActiveSheet();
+  const range = e.range;
+  const row = range.getRow();
+  const col = range.getColumn();
+  const sheetName = sheet.getName();
+  // ----------------------------------------------------------------------------
+  // CASO 1: PEGASTE EL CORREO EN 'Pegar Correo' (CELDA A2)
+  // ----------------------------------------------------------------------------
+  if (sheetName.trim().toLowerCase() === "pegar correo" && row === 2 && col === 1) {
+    // Única modificación a onEdit: delega solo la celda A2 al analizador nuevo.
+    // Si se instaló el trigger opcional, éste procesará el correo con permiso de API.
+    if (PropertiesService.getScriptProperties().getProperty(CORREO_ISS_PROP) === '1') return;
+    correoISSProcesarPegado_(e, false);
+    return;
+  }
+  // ----------------------------------------------------------------------------
+  // CASO 2: REGISTRO GENERAL (BITÁCORA Y CÁLCULO DE TIEMPO)
+  // ----------------------------------------------------------------------------
+  if (sheetName === CONFIG_REQ.HOJA_NOMBRE) {
+    if (row < CONFIG_REQ.FILA_INICIO) return;
+    // Entrada rápida de notas en columna J
+    if (col === CONFIG_REQ.COL_OBS_NUEVA) {
+      const nuevaObs = range.getValue();
+      if (nuevaObs && String(nuevaObs).trim() !== "") {
+        const celdaHistorial = sheet.getRange(row, CONFIG_REQ.COL_OBS_HISTORIAL);
+        const historialActual = celdaHistorial.getValue();
+        const timestamp = Utilities.formatDate(new Date(), "GMT-6", "dd-MMM-yyyy HH:mm");
+        const entrada = `• [${timestamp}] ${String(nuevaObs).trim()}`;
+        celdaHistorial.setValue((historialActual ? historialActual + "\n" : "") + entrada);
+        range.clearContent(); 
+      }
+    }
+    // Cálculo de tiempos de respuesta
+    if (col === CONFIG_REQ.COL_STATUS || col === CONFIG_REQ.COL_FECHA_FIN) {
+      const statusValue = String(sheet.getRange(row, CONFIG_REQ.COL_STATUS).getValue()).toUpperCase();
+      const celdaFin = sheet.getRange(row, CONFIG_REQ.COL_FECHA_FIN);
+      if ((statusValue.includes("FINALIZADO") || statusValue.includes("ATENDIDO")) && !celdaFin.getValue()) {
+        celdaFin.setValue(new Date()); 
+      }
+      const celdaRecep = sheet.getRange(row, CONFIG_REQ.COL_FECHA_RECEP).getValue();
+      const fechaFinVal = celdaFin.getValue();
+      const celdaTiempo = sheet.getRange(row, CONFIG_REQ.COL_TIEMPO_RESP);
+      if (celdaRecep instanceof Date && fechaFinVal instanceof Date) {
+        let diffMs = fechaFinVal.getTime() - celdaRecep.getTime();
+        if (diffMs > 0) {
+          let diffMins = Math.floor(diffMs / 60000);
+          let horas = Math.floor(diffMins / 60);
+          let mins = diffMins % 60;
+          celdaTiempo.setValue(`${horas} hrs ${mins} min`);
+        }
+      }
+    }
+    return;
+  }
+  // ----------------------------------------------------------------------------
+  // CASO 3: CONTROL MARÍTIMO (SIN MODIFICACIONES)
+  // ----------------------------------------------------------------------------
+  if (sheetName !== CONFIG_BARCOS.HOJA_NOMBRE) return;
+  const colPermitidas = [CONFIG_BARCOS.COL_ESTATUS, CONFIG_BARCOS.COL_JOB, CONFIG_BARCOS.COL_DA_DESK, CONFIG_BARCOS.COL_ETA, CONFIG_BARCOS.COL_ETB, CONFIG_BARCOS.COL_ETD, CONFIG_BARCOS.COL_ANTICIPO];
+  if (row < CONFIG_BARCOS.FILA_INICIO || !colPermitidas.includes(col)) return;
+  const celdaEstatus = sheet.getRange(row, CONFIG_BARCOS.COL_ESTATUS);
+  const celdaBitacora = sheet.getRange(row, CONFIG_BARCOS.COL_BITACORA);
+  const estatusActual = String(celdaEstatus.getValue()).toUpperCase();
+  const bitacoraActual = String(celdaBitacora.getValue());
+  const yaFueNominado = bitacoraActual.includes("STATUS NOMINADO");
+  const esNominadoAhora = (estatusActual === "NOMINADO");
+  if (!yaFueNominado && !esNominadoAhora) return;
+  const valorRaw = range.getValue();
+  const valor = (valorRaw instanceof Date) ? Utilities.formatDate(valorRaw, "GMT-6", "dd-MMM-yyyy HH:mm") : String(valorRaw).toUpperCase();
+  const timestamp = Utilities.formatDate(new Date(), "GMT-6", "dd-MMM-yyyy HH:mm");
+  let entrada = "";
+  if (col === CONFIG_BARCOS.COL_ESTATUS) {
+    if (valor === "NOMINADO" && !bitacoraActual.includes("Inicia el Servicio de Agenciamiento")) {
+      entrada = "[" + timestamp + "] STATUS NOMINADO.- Inicia el Servicio de Agenciamiento";
+    } else {
+      entrada = "[" + timestamp + "] Nuevo Status: " + valor;
+    }
+  } 
+  else if (col === CONFIG_BARCOS.COL_JOB) entrada = (bitacoraActual.includes("JOB Creado:")) ? "[" + timestamp + "] JOB MODIFICADO: " + valor : "[" + timestamp + "] JOB Creado: " + valor;
+  else if (col === CONFIG_BARCOS.COL_DA_DESK) entrada = (bitacoraActual.includes("Referencia DA DESK:")) ? "[" + timestamp + "] Referencia DA DESK MODIFICADO: " + valor : "[" + timestamp + "] Referencia DA DESK: " + valor;
+  else if (col === CONFIG_BARCOS.COL_ETA || col === CONFIG_BARCOS.COL_ETB || col === CONFIG_BARCOS.COL_ETD) {
+    let tipo = (col === CONFIG_BARCOS.COL_ETA) ? "ETA" : (col === CONFIG_BARCOS.COL_ETB) ? "ETB" : "ETD";
+    entrada = (bitacoraActual.includes(tipo + ":") || bitacoraActual.includes(tipo + " MODIFICADO:")) ? "[" + timestamp + "] " + tipo + " MODIFICADO: " + valor : "[" + timestamp + "] " + tipo + ": " + valor;
+    sheet.getRange(row, CONFIG_BARCOS.COL_SISTEMA).setValue(false);
+    let buque = String(sheet.getRange(row, CONFIG_BARCOS.COL_BUQUE).getValue());
+    let puerto = String(sheet.getRange(row, CONFIG_BARCOS.COL_PUERTO).getValue());
+    let operacion = String(sheet.getRange(row, CONFIG_BARCOS.COL_OPERACION).getValue());
+    let producto = String(sheet.getRange(row, CONFIG_BARCOS.COL_PRODUCTO).getValue());
+    if (estatusActual !== "ZARPO" && estatusActual !== "ZARPÓ" && (valorRaw instanceof Date) && CORREOS_DESTINO !== "") {
+      const ahora = new Date();
+      let hDiff = (valorRaw.getTime() - ahora.getTime()) / (1000 * 60 * 60);
+      let fmtFecha = Utilities.formatDate(valorRaw, "GMT-6", "dd-MMM-yyyy HH:mm");
+      if (hDiff <= 0) {
+        if (col === CONFIG_BARCOS.COL_ETA && (estatusActual === "EN TRÁNSITO" || estatusActual === "EN TRANSITO")) {
+          MailApp.sendEmail({ to: CORREOS_DESTINO, subject: `🚨 ETA VENCIDA - MT ${buque}`, htmlBody: generarPlantillaCorreoHTML(buque, puerto, operacion, producto, "ETA", "vencida", fmtFecha) });
+        }
+        else if (col === CONFIG_BARCOS.COL_ETB && estatusActual === "FONDEADO") {
+          MailApp.sendEmail({ to: CORREOS_DESTINO, subject: `🚨 ETB VENCIDA - MT ${buque}`, htmlBody: generarPlantillaCorreoHTML(buque, puerto, operacion, producto, "ETB", "vencida", fmtFecha) });
+        }
+        else if (col === CONFIG_BARCOS.COL_ETD && ["EN TRÁNSITO", "EN TRANSITO", "FONDEADO", "ARRIBADO", "ATRACADO"].includes(estatusActual)) {
+          MailApp.sendEmail({ to: CORREOS_DESTINO, subject: `🚨 ETD VENCIDA - MT ${buque}`, htmlBody: generarPlantillaCorreoHTML(buque, puerto, operacion, producto, "ETD", "vencida", fmtFecha) });
+        }
+      }
+    }
+  }
+  else if (col === CONFIG_BARCOS.COL_ANTICIPO) entrada = "[" + timestamp + "] ANTICIPO MODIFICADO: " + valor;
+  if (entrada !== "") celdaBitacora.setValue(bitacoraActual + (bitacoraActual ? "\n" : "") + entrada);
+  verificarAlertasTiemposMaritimos();
+}
+// =========================================================================
+// ALERTAS AUTOMÁTICAS POR CORREO (Activador por hora)
+// =========================================================================
+function ejecutarAlertasDeCorreoAutomaticas() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG_BARCOS.HOJA_NOMBRE);
+  if (!sheet) return;
+  const data = sheet.getDataRange().getValues();
+  const ahora = new Date();
+  if (!CORREOS_DESTINO || CORREOS_DESTINO === "") return;
+  for (let i = CONFIG_BARCOS.FILA_INICIO - 1; i < data.length; i++) {
+    let sistemaActualizado = data[i][CONFIG_BARCOS.COL_SISTEMA - 1];
+    if (sistemaActualizado === true || String(sistemaActualizado).toUpperCase() === "VERDADERO") continue;
+    let estatus = String(data[i][CONFIG_BARCOS.COL_ESTATUS - 1]).toUpperCase().trim();
+    if (estatus === "ZARPO" || estatus === "ZARPÓ" || estatus === "") continue;
+    let nombre = String(data[i][CONFIG_BARCOS.COL_BUQUE - 1]);
+    let puerto = String(data[i][CONFIG_BARCOS.COL_PUERTO - 1]);
+    let operacion = String(data[i][CONFIG_BARCOS.COL_OPERACION - 1]);
+    let producto = String(data[i][CONFIG_BARCOS.COL_PRODUCTO - 1]);
+    let eta = data[i][CONFIG_BARCOS.COL_ETA - 1];
+    let etb = data[i][CONFIG_BARCOS.COL_ETB - 1];
+    let etd = data[i][CONFIG_BARCOS.COL_ETD - 1];
+    const diffHoras = (fecha) => {
+      if (!(fecha instanceof Date)) return null;
+      return (fecha.getTime() - ahora.getTime()) / (1000 * 60 * 60);
+    };
+    let hEta = diffHoras(eta);
+    let hEtb = diffHoras(etb);
+    let hEtd = diffHoras(etd);
+    if (estatus === "EN TRÁNSITO" || estatus === "EN TRANSITO") {
+      let esHoyETA = eta instanceof Date && eta.getDate() === ahora.getDate() && eta.getMonth() === ahora.getMonth() && eta.getFullYear() === ahora.getFullYear();
+      if (esHoyETA && ahora.getHours() === 8) {
+        let fmtFecha = Utilities.formatDate(eta, "GMT-6", "dd-MMM-yyyy HH:mm");
+        let htmlMsj = generarPlantillaCorreoHTML(nombre, puerto, operacion, producto, "ETA", "próxima a vencer", fmtFecha);
+        MailApp.sendEmail({ to: CORREOS_DESTINO, subject: `⏳ ETA Vence Hoy - MT ${nombre}`, htmlBody: htmlMsj });
+      }
+      if (hEta !== null && hEta > 47 && hEta <= 48) {
+        let fmtFecha = Utilities.formatDate(eta, "GMT-6", "dd-MMM-yyyy HH:mm");
+        let htmlMsj = generarPlantillaCorreoHTML(nombre, puerto, operacion, producto, "ETA", "próxima a vencer", fmtFecha);
+        MailApp.sendEmail({ to: CORREOS_DESTINO, subject: `⏳ ETA Próxima (48h) - MT ${nombre}`, htmlBody: htmlMsj });
+      }
+      if (hEta !== null && hEta <= 0) {
+        let fmtFecha = Utilities.formatDate(eta, "GMT-6", "dd-MMM-yyyy HH:mm");
+        let htmlMsj = generarPlantillaCorreoHTML(nombre, puerto, operacion, producto, "ETA", "vencida", fmtFecha);
+        MailApp.sendEmail({ to: CORREOS_DESTINO, subject: `🚨 ETA VENCIDA - MT ${nombre}`, htmlBody: htmlMsj });
+      }
+    }
+    if (estatus === "FONDEADO") {
+      if (hEtb !== null && hEtb > 11 && hEtb <= 12) {
+        let fmtFecha = Utilities.formatDate(etb, "GMT-6", "dd-MMM-yyyy HH:mm");
+        let htmlMsj = generarPlantillaCorreoHTML(nombre, puerto, operacion, producto, "ETB", "próxima a vencer", fmtFecha);
+        MailApp.sendEmail({ to: CORREOS_DESTINO, subject: `⏳ ETB Próxima (12h) - MT ${nombre}`, htmlBody: htmlMsj });
+      }
+      if (hEtb !== null && hEtb <= 0) {
+        let fmtFecha = Utilities.formatDate(etb, "GMT-6", "dd-MMM-yyyy HH:mm");
+        let htmlMsj = generarPlantillaCorreoHTML(nombre, puerto, operacion, producto, "ETB", "vencida", fmtFecha);
+        MailApp.sendEmail({ to: CORREOS_DESTINO, subject: `🚨 ETB VENCIDA - MT ${nombre}`, htmlBody: htmlMsj });
+      }
+    }
+    if (["EN TRÁNSITO", "EN TRANSITO", "FONDEADO", "ARRIBADO", "ATRACADO"].includes(estatus)) {
+      let esHoyETD = etd instanceof Date && etd.getDate() === ahora.getDate() && etd.getMonth() === ahora.getMonth() && etd.getFullYear() === ahora.getFullYear();
+      if (esHoyETD && ahora.getHours() === 8) {
+        let fmtFecha = Utilities.formatDate(etd, "GMT-6", "dd-MMM-yyyy HH:mm");
+        let htmlMsj = generarPlantillaCorreoHTML(nombre, puerto, operacion, producto, "ETD", "próxima a vencer", fmtFecha);
+        MailApp.sendEmail({ to: CORREOS_DESTINO, subject: `⏳ ETD Vence Hoy - MT ${nombre}`, htmlBody: htmlMsj });
+      }
+      if (hEtd !== null && hEtd <= 0) {
+        let fmtFecha = Utilities.formatDate(etd, "GMT-6", "dd-MMM-yyyy HH:mm");
+        let htmlMsj = generarPlantillaCorreoHTML(nombre, puerto, operacion, producto, "ETD", "vencida", fmtFecha);
+        MailApp.sendEmail({ to: CORREOS_DESTINO, subject: `🚨 ETD VENCIDA - MT ${nombre}`, htmlBody: htmlMsj });
+      }
+    }
+  }
+}
+// =========================================================================
+// DASHBOARD Y TIEMPO REAL
+// =========================================================================
+function abrirDashboardFlotante() {
+  const html = HtmlService.createTemplateFromFile('Dashboard').evaluate().setTitle('Registro General ISS').setWidth(2000).setHeight(1200);
+  SpreadsheetApp.getUi().showModelessDialog(html, 'Registro General ISS');
+}
+function obtenerDatosEnTiempoReal() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const hojaMaritimo = ss.getSheetByName(CONFIG_BARCOS.HOJA_NOMBRE);
+  const hojaPendientes = ss.getSheetByName(CONFIG_REQ.HOJA_NOMBRE); 
+  const barcos = [];
+  if (hojaMaritimo) {
+    const datosMaritimos = hojaMaritimo.getDataRange().getValues();
+    for (let i = CONFIG_BARCOS.FILA_INICIO - 1; i < datosMaritimos.length; i++) {
+      const f = datosMaritimos[i];
+      if (f[CONFIG_BARCOS.COL_BUQUE - 1]) {
+        barcos.push({
+          buque: f[CONFIG_BARCOS.COL_BUQUE - 1], puerto: f[CONFIG_BARCOS.COL_PUERTO - 1], terminal: f[CONFIG_BARCOS.COL_TERMINAL - 1],
+          estatus: f[CONFIG_BARCOS.COL_ESTATUS - 1], tipoAG: String(f[CONFIG_BARCOS.COL_TIPO_AG - 1] || ""),
+          trb: f[CONFIG_BARCOS.COL_TRB - 1], imo: f[CONFIG_BARCOS.COL_IMO - 1], loa: f[CONFIG_BARCOS.COL_LOA - 1],
+          producto: f[CONFIG_BARCOS.COL_PRODUCTO - 1], job: f[CONFIG_BARCOS.COL_JOB - 1], eta: f[CONFIG_BARCOS.COL_ETA - 1], etb: f[CONFIG_BARCOS.COL_ETB - 1],
+          etd: f[CONFIG_BARCOS.COL_ETD - 1], anticipo: f[CONFIG_BARCOS.COL_ANTICIPO - 1], bitacora: f[CONFIG_BARCOS.COL_BITACORA - 1]
+        });
+      }
+    }
+  }
+  const pendientes = [];
+  if (hojaPendientes) {
+    const datosPendientesBrutos = hojaPendientes.getDataRange().getValues();
+    for (let i = 1; i < datosPendientesBrutos.length; i++) {
+      const f = datosPendientesBrutos[i];
+      if (f[1]) { 
+        pendientes.push({
+          status: f[1],                
+          fechaRecep: f[2],            
+          fechaFin: f[3],              
+          tipo: f[CONFIG_REQ.COL_TIPO - 1] || "SIN TIPO",
+          asunto: f[6] || "",          
+          requerimiento: f[7] || "",   
+          observacion: f[8] || ""      
+        });
+      }
+    }
+  }
+  return JSON.stringify({ barcos: barcos, pendientes: pendientes });
+}
+function verificarAlertasTiemposMaritimos() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG_BARCOS.HOJA_NOMBRE);
+  if (!sheet) return;
+  const data = sheet.getDataRange().getValues();
+  const ahora = new Date();
+  const limite = new Date(ahora.getTime() + (36 * 60 * 60 * 1000));
+  let alertas = [];
+  for (let i = CONFIG_BARCOS.FILA_INICIO - 1; i < data.length; i++) {
+    let estatus = String(data[i][CONFIG_BARCOS.COL_ESTATUS - 1]).toUpperCase().trim();
+    if (estatus === "ZARPO" || estatus === "ZARPÓ" || estatus === "") continue;
+    let nombre = String(data[i][CONFIG_BARCOS.COL_BUQUE - 1]).toUpperCase();
+    let puerto = String(data[i][CONFIG_BARCOS.COL_PUERTO - 1]).toUpperCase();
+    let eta = data[i][CONFIG_BARCOS.COL_ETA - 1]; let etb = data[i][CONFIG_BARCOS.COL_ETB - 1]; let etd = data[i][CONFIG_BARCOS.COL_ETD - 1];
+    const msg = (f, tipo) => {
+      if (f instanceof Date) return "EL BUQUE " + nombre + " EN EL PUERTO DE " + puerto + ", TIENE " + tipo + " " + ((f < ahora) ? "VENCIDO" : "PRÓXIMO") + ": " + Utilities.formatDate(f, "GMT-6", "dd-MMM-yyyy HH:mm");
+      return "EL BUQUE " + nombre + " EN EL PUERTO DE " + puerto + ", TIENE " + tipo + " POR CONFIRMAR: " + f;
+    };
+    const debeAlertar = (f) => (f instanceof Date) ? (f <= limite) : String(f).toUpperCase().includes("TBC");
+    if (estatus === "NOMINADO" || estatus === "EN TRÁNSITO") { if (debeAlertar(eta)) alertas.push(msg(eta, "ETA")); } 
+    else if (estatus === "ARRIBADO" || estatus === "FONDEADO") { if (debeAlertar(etb)) alertas.push(msg(etb, "ETB")); if (debeAlertar(etd)) alertas.push(msg(etd, "ETD")); } 
+    else if (estatus === "ATRACADO") { if (debeAlertar(etd)) alertas.push(msg(etd, "ETD")); }
+  }
+  if (alertas.length > 0) {
+    try {
+      SpreadsheetApp.getUi().alert("🚨 ALERTA DE SEGUIMIENTO", alertas.join("\n\n"), SpreadsheetApp.getUi().ButtonSet.OK);
+    } catch(e) { } 
+  }
+}
+function doGet(e) {
+  return HtmlService.createTemplateFromFile('Dashboard').evaluate().setTitle('Registro General ISS').setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
