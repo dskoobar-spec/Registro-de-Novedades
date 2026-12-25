@@ -37,6 +37,7 @@ export interface Vessel {
   beam: string;
   sistemaActualizado: boolean;
   bitacora: string; // newline separated "[dd-MMM-yyyy HH:mm] ..."
+  sheetRow?: number;
 }
 
 export interface CharterTimingSummary {
@@ -71,6 +72,7 @@ export interface Requirement {
   estatus: RequirementStatus;
   fechaFin: string;
   tiempoRespuesta: string;
+  sheetRow?: number;
 }
 
 export type CurrencyCode = 'USD' | 'MXN';
@@ -217,6 +219,7 @@ export interface OperatorProfile {
 export interface SiteContentConfig {
   brandName: string;
   companyName: string;
+  logoImage: string;
   heroEyebrow: string;
   heroTitle: string;
   heroSubtitle: string;
@@ -239,6 +242,14 @@ export interface SiteContentConfig {
   footerTagline: string;
 }
 
+export interface SheetsSyncConfig {
+  scriptUrl: string;
+  autoSync: boolean;
+  lastSyncAt: string;
+  lastSyncStatus: 'idle' | 'synced' | 'needs_bridge' | 'error';
+  lastSyncMessage: string;
+}
+
 export interface IssAppState {
   vessels: Vessel[];
   requirements: Requirement[];
@@ -249,5 +260,6 @@ export interface IssAppState {
   fuelFills: FuelFill[];
   siteContent: SiteContentConfig;
   operators: OperatorProfile[];
+  sheetsConfig: SheetsSyncConfig;
 }
 

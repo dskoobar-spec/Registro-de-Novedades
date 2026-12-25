@@ -1,8 +1,25 @@
-import type { IssAppState, OperatorProfile, SiteContentConfig } from '../types/iss.ts';
+import type {
+  IssAppState,
+  OperatorProfile,
+  SheetsSyncConfig,
+  SiteContentConfig,
+} from '../types/iss.ts';
+
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbzIJe8yr58bNT33ekb3Q8gk2v4Jx49kEY5FbUcHxKC13318FOn677_Kw5VWg97ESJQUdQ/exec';
+
+export const DEFAULT_SHEETS_CONFIG: SheetsSyncConfig = {
+  scriptUrl: DEFAULT_APPS_SCRIPT_URL,
+  autoSync: true,
+  lastSyncAt: '',
+  lastSyncStatus: 'idle',
+  lastSyncMessage: '',
+};
 
 export const DEFAULT_SITE_CONTENT: SiteContentConfig = {
   brandName: 'ISS Marine',
   companyName: 'ISS Marine Services México',
+  logoImage: '/assets/iss-logo.png',
   heroEyebrow: 'ISS Marine Services México',
   heroTitle: 'Operaciones marítimas con claridad absoluta.',
   heroSubtitle:
@@ -58,6 +75,7 @@ export const DEFAULT_OPERATORS: OperatorProfile[] = [
 export const SEED_DATA: IssAppState = {
   siteContent: DEFAULT_SITE_CONTENT,
   operators: DEFAULT_OPERATORS,
+  sheetsConfig: DEFAULT_SHEETS_CONFIG,
   vessels: [
     {
       id: 'VES-01',

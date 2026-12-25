@@ -4,6 +4,7 @@ import type { AppSection, UserRole } from '../types/iss.ts';
 
 interface NavbarProps {
   brandName: string;
+  logoImage?: string;
   activeSection: AppSection;
   currentRole: UserRole;
   onNavigate: (section: AppSection) => void;
@@ -20,12 +21,14 @@ const NAV_ITEMS: Array<{ id: AppSection; label: string }> = [
 
 export function Navbar({
   brandName,
+  logoImage,
   activeSection,
   currentRole,
   onNavigate,
   onOpenRoleSwitcher,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
 
   const handleSelect = (section: AppSection) => {
     onNavigate(section);
@@ -49,20 +52,37 @@ export function Navbar({
         ? 'bg-[#0071e3] text-white hover:bg-[#0077ed]'
         : 'border border-[#d2d2d7] bg-white text-[#1d1d1f] hover:bg-[#f5f5f7]';
 
+  const showLogo = Boolean(logoImage && !logoFailed);
+
   return (
-    <header className="sticky top-0 z-40 h-13 border-b border-[#e8e8ed] bg-white/82 backdrop-blur-xl">
-      <div className="mx-auto flex h-full max-w-[1200px] items-center justify-between gap-4 px-5 lg:px-8">
-        {/* Zone 1: Brand Wordmark */}
+    <header className="sticky top-0 z-40 h-14 border-b border-[#e8e8ed] bg-white/85 backdrop-blur-xl">
+      <div className="mx-auto flex h-full w-full max-w-[1840px] items-center justify-between gap-6 px-5 sm:px-8 lg:px-12 xl:px-14">
+        {/* Zone 1: Official Inchcape Shipping Services Brand Mark */}
         <button
           type="button"
           onClick={() => handleSelect('inicio')}
-          className="font-display text-[17px] font-semibold tracking-[-0.02em] text-[#1d1d1f] whitespace-nowrap shrink-0 transition-opacity hover:opacity-75"
+          aria-label={brandName || 'Inchcape Shipping Services'}
+          className="inline-flex items-center shrink-0 whitespace-nowrap transition-opacity hover:opacity-85"
         >
-          {brandName || 'ISS Marine'}
+          {showLogo ? (
+            <span className="inline-flex items-center rounded-xl bg-[#0e2a44] px-2.5 py-1 shadow-xs">
+              <img
+                src={logoImage}
+                alt={brandName || 'Inchcape Shipping Services'}
+                referrerPolicy="no-referrer"
+                onError={() => setLogoFailed(true)}
+                className="h-7 w-auto object-contain block"
+              />
+            </span>
+          ) : (
+            <span className="font-display text-[17px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
+              {brandName || 'ISS Marine'}
+            </span>
+          )}
         </button>
 
         {/* Zone 2: Primary Navigation (5 concise single-line links) */}
-        <nav aria-label="Navegación principal" className="hidden md:flex items-center gap-7">
+        <nav aria-label="Navegación principal" className="hidden md:flex items-center gap-7 lg:gap-9">
           {NAV_ITEMS.map((item) => {
             const isActive = activeSection === item.id;
             return (

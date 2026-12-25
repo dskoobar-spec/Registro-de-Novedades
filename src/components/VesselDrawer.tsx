@@ -10,6 +10,7 @@ interface VesselDrawerProps {
   requirements: Requirement[];
   permissions: RolePermissions;
   activeOperatorName?: string;
+  logoImage?: string;
   onClose: () => void;
   onUpdateVessel: (updated: Vessel) => void;
   onCreateFinanceFromVessel: (vessel: Vessel) => void;
@@ -23,6 +24,7 @@ export function VesselDrawer({
   requirements,
   permissions,
   activeOperatorName,
+  logoImage,
   onClose,
   onUpdateVessel,
   onCreateFinanceFromVessel,
@@ -148,14 +150,26 @@ export function VesselDrawer({
                 {vessel.terminal} · {vessel.operacion} ({vessel.cantidad})
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Cerrar ficha de escala"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f5f5f7] text-[#6e6e73] hover:bg-[#e8e8ed] hover:text-[#1d1d1f]"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-2.5 shrink-0">
+              {logoImage && (
+                <span className="hidden sm:inline-flex items-center rounded-lg bg-[#0e2a44] px-2 py-1">
+                  <img
+                    src={logoImage}
+                    alt="Inchcape Shipping Services"
+                    referrerPolicy="no-referrer"
+                    className="h-5 w-auto object-contain block"
+                  />
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Cerrar ficha de escala"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f5f5f7] text-[#6e6e73] hover:bg-[#e8e8ed] hover:text-[#1d1d1f]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           {/* 6-Stage Maritime Progress Line */}

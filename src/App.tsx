@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type {
   AgencyDivision,
@@ -10,14 +10,25 @@ import type {
   IssAppState,
   OperatorProfile,
   Requirement,
+  SheetsSyncConfig,
   SiteContentConfig,
   UserRole,
   VehicleTrip,
   Vessel,
 } from './types/iss.ts';
-import { DEFAULT_OPERATORS, DEFAULT_SITE_CONTENT, SEED_DATA } from './data/seed.ts';
+import {
+  DEFAULT_OPERATORS,
+  DEFAULT_SHEETS_CONFIG,
+  DEFAULT_SITE_CONTENT,
+  SEED_DATA,
+} from './data/seed.ts';
 import { getRolePermissions } from './utils/permissions.ts';
 import { normalizeVesselStatus } from './utils/maritime.ts';
+import {
+  isValidAppsScriptUrl,
+  pullFromGoogleSheets,
+  pushToGoogleSheets,
+} from './utils/sheetsSync.ts';
 import { Navbar } from './components/Navbar.tsx';
 import { HomeView } from './components/HomeView.tsx';
 import { FleetView } from './components/FleetView.tsx';
@@ -28,7 +39,7 @@ import { MetricsView } from './components/MetricsView.tsx';
 import { FuelView } from './components/FuelView.tsx';
 import { FinanceView } from './components/FinanceView.tsx';
 import { RoleSwitcherModal } from './components/RoleSwitcherModal.tsx';
-import { AdminStudioModal } from './components/AdminStudioModal.tsx';
+import { AdminStudioModal, type AdminStudioTab } from './components/AdminStudioModal.tsx';
 import { ShareRequirementsModal } from './components/ShareRequirementsModal.tsx';
 
 const STORAGE_KEY = 'iss_marine_operations_state_v1';
@@ -56,11 +67,17 @@ function loadInitialState(): IssAppState {
       siteContent: {
         ...DEFAULT_SITE_CONTENT,
         ...(parsed.siteContent || {}),
+        logoImage: parsed.siteContent?.logoImage || DEFAULT_SITE_CONTENT.logoImage,
       },
       operators:
         Array.isArray(parsed.operators) && parsed.operators.length > 0
           ? parsed.operators
           : DEFAULT_OPERATORS,
+      sheetsConfig: {
+        ...DEFAULT_SHEETS_CONFIG,
+        ...(parsed.sheetsConfig || {}),
+        scriptUrl: parsed.sheetsConfig?.scriptUrl || DEFAULT_SHEETS_CONFIG.scriptUrl,
+      },
     };
   } catch {
     return SEED_DATA;
@@ -77,6 +94,15 @@ function loadInitialRole(): UserRole {
   return 'admin';
 }
 
+function formatSyncTimestamp(date: Date): string {
+  const d = String(date.getDate()).padStart(2, '0');
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const y = date.getFullYear();
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${d}/${m}/${y} ${hh}:${mm}`;
+}
+
 export default function App() {
   const [state, setState] = useState<IssAppState>(() => loadInitialState());
   const [currentRole, setCurrentRole] = useState<UserRole>(() => loadInitialRole());
@@ -89,10 +115,14 @@ export default function App() {
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [adminStudioOpen, setAdminStudioOpen] = useState(false);
-  const [adminStudioTab, setAdminStudioTab] = useState<'textos' | 'fotos' | 'usuarios'>('textos');
+  const [adminStudioTab, setAdminStudioTab] = useState<AdminStudioTab>('textos');
   const [homeShareOpen, setHomeShareOpen] = useState(false);
   const [reqInitialSearch, setReqInitialSearch] = useState('');
   const [financePrefillVessel, setFinancePrefillVessel] = useState<Vessel | null>(null);
+  const [isSyncingSheets, setIsSyncingSheets] = useState(false);
+
+  const sheetsConfigRef = useRef(state.sheetsConfig);
+  sheetsConfigRef.current = state.sheetsConfig;
 
   const permissions = useMemo(() => getRolePermissions(currentRole), [currentRole]);
 
@@ -124,6 +154,111 @@ export default function App() {
     }
   }, [currentRole]);
 
+  // Bidirectional Pull from Google Sheets (Control Marítimo + Registro General + opcionales)
+  const handleSyncFromSheets = useCallback(async (overrideUrl?: string) => {
+    const targetUrl = (overrideUrl ?? sheetsConfigRef.current.scriptUrl).trim();
+    if (!isValidAppsScriptUrl(targetUrl)) return;
+
+    setIsSyncingSheets(true);
+    try {
+      const res = await pullFromGoogleSheets(targetUrl);
+      const stamp = formatSyncTimestamp(new Date());
+
+      if (res.ok) {
+        setState((prev) => ({
+          ...prev,
+          vessels: res.vessels.length > 0 ? res.vessels : prev.vessels,
+          requirements: res.requirements.length > 0 ? res.requirements : prev.requirements,
+          financeServices:
+            res.financeServices && res.financeServices.length > 0
+              ? res.financeServices
+              : prev.financeServices,
+          financeMovements:
+            res.financeMovements && res.financeMovements.length > 0
+              ? res.financeMovements
+              : prev.financeMovements,
+          vehicles:
+            res.vehicles && res.vehicles.length > 0 ? res.vehicles : prev.vehicles,
+          vehicleTrips:
+            res.vehicleTrips && res.vehicleTrips.length > 0
+              ? res.vehicleTrips
+              : prev.vehicleTrips,
+          fuelFills:
+            res.fuelFills && res.fuelFills.length > 0 ? res.fuelFills : prev.fuelFills,
+          sheetsConfig: {
+            ...prev.sheetsConfig,
+            scriptUrl: targetUrl,
+            lastSyncAt: stamp,
+            lastSyncStatus: 'synced',
+            lastSyncMessage: `Sincronizado: ${res.vessels.length} buques en Control Marítimo y ${res.requirements.length} registros en Registro General.`,
+          },
+        }));
+      } else {
+        setState((prev) => ({
+          ...prev,
+          sheetsConfig: {
+            ...prev.sheetsConfig,
+            scriptUrl: targetUrl,
+            lastSyncAt: stamp,
+            lastSyncStatus: res.reason === 'needs_bridge' ? 'needs_bridge' : 'error',
+            lastSyncMessage: res.message,
+          },
+        }));
+      }
+    } finally {
+      setIsSyncingSheets(false);
+    }
+  }, []);
+
+  // Auto-sync on initial load if configured
+  const didInitialSync = useRef(false);
+  useEffect(() => {
+    if (didInitialSync.current) return;
+    didInitialSync.current = true;
+    if (state.sheetsConfig.autoSync && isValidAppsScriptUrl(state.sheetsConfig.scriptUrl)) {
+      void handleSyncFromSheets();
+    }
+  }, [handleSyncFromSheets, state.sheetsConfig.autoSync, state.sheetsConfig.scriptUrl]);
+
+  // Helper to push writes to Google Sheets without blocking UI
+  const dispatchSheetsWrite = useCallback(
+    async (
+      action: Parameters<typeof pushToGoogleSheets>[1],
+      payload: Record<string, unknown>,
+      onRowAssigned?: (row: number) => void
+    ) => {
+      const cfg = sheetsConfigRef.current;
+      if (!cfg.autoSync || !isValidAppsScriptUrl(cfg.scriptUrl)) return;
+      const res = await pushToGoogleSheets(cfg.scriptUrl, action, payload);
+      const stamp = formatSyncTimestamp(new Date());
+      if (res.ok) {
+        if (res.row && onRowAssigned) {
+          onRowAssigned(res.row);
+        }
+        setState((prev) => ({
+          ...prev,
+          sheetsConfig: {
+            ...prev.sheetsConfig,
+            lastSyncAt: stamp,
+            lastSyncStatus: 'synced',
+            lastSyncMessage: res.message,
+          },
+        }));
+      } else if (res.needsBridge) {
+        setState((prev) => ({
+          ...prev,
+          sheetsConfig: {
+            ...prev.sheetsConfig,
+            lastSyncAt: stamp,
+            lastSyncStatus: 'needs_bridge',
+            lastSyncMessage: res.message,
+          },
+        }));
+      }
+    },
+    []
+  );
+
   const selectedVessel = state.vessels.find((v) => v.id === selectedVesselId) || null;
 
   const handleNavigate = (section: AppSection, division?: AgencyDivision) => {
@@ -133,7 +268,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleOpenAdminStudio = (tab: 'textos' | 'fotos' | 'usuarios' = 'textos') => {
+  const handleOpenAdminStudio = (tab: AdminStudioTab = 'textos') => {
     if (!permissions.canEditSiteContent) return;
     setAdminStudioTab(tab);
     setAdminStudioOpen(true);
@@ -142,6 +277,11 @@ export default function App() {
   const handleSaveSiteContent = (siteContent: SiteContentConfig) => {
     if (!permissions.canEditSiteContent) return;
     setState((prev) => ({ ...prev, siteContent }));
+  };
+
+  const handleSaveSheetsConfig = (sheetsConfig: SheetsSyncConfig) => {
+    if (!permissions.canEditSiteContent) return;
+    setState((prev) => ({ ...prev, sheetsConfig }));
   };
 
   const handleSaveOperators = (operators: OperatorProfile[]) => {
@@ -159,6 +299,14 @@ export default function App() {
       ...prev,
       vessels: prev.vessels.map((v) => (v.id === updated.id ? updated : v)),
     }));
+    void dispatchSheetsWrite('upsertVessel', { vessel: updated }, (row) => {
+      setState((prev) => ({
+        ...prev,
+        vessels: prev.vessels.map((v) =>
+          v.id === updated.id ? { ...v, sheetRow: row } : v
+        ),
+      }));
+    });
   };
 
   const handleAddVessel = (vessel: Vessel) => {
@@ -167,6 +315,14 @@ export default function App() {
       ...prev,
       vessels: [vessel, ...prev.vessels],
     }));
+    void dispatchSheetsWrite('upsertVessel', { vessel }, (row) => {
+      setState((prev) => ({
+        ...prev,
+        vessels: prev.vessels.map((v) =>
+          v.id === vessel.id ? { ...v, sheetRow: row } : v
+        ),
+      }));
+    });
   };
 
   const handleAddRequirement = (req: Requirement) => {
@@ -175,6 +331,14 @@ export default function App() {
       ...prev,
       requirements: [req, ...prev.requirements],
     }));
+    void dispatchSheetsWrite('upsertRequirement', { requirement: req }, (row) => {
+      setState((prev) => ({
+        ...prev,
+        requirements: prev.requirements.map((r) =>
+          r.id === req.id ? { ...r, sheetRow: row } : r
+        ),
+      }));
+    });
   };
 
   const handleUpdateRequirement = (req: Requirement) => {
@@ -183,6 +347,14 @@ export default function App() {
       ...prev,
       requirements: prev.requirements.map((r) => (r.id === req.id ? req : r)),
     }));
+    void dispatchSheetsWrite('upsertRequirement', { requirement: req }, (row) => {
+      setState((prev) => ({
+        ...prev,
+        requirements: prev.requirements.map((r) =>
+          r.id === req.id ? { ...r, sheetRow: row } : r
+        ),
+      }));
+    });
   };
 
   const handleSaveService = (service: FinanceService, isEdit: boolean) => {
@@ -193,6 +365,7 @@ export default function App() {
         ? prev.financeServices.map((s) => (s.id === service.id ? service : s))
         : [service, ...prev.financeServices],
     }));
+    void dispatchSheetsWrite('saveFinanceService', { service, isEdit });
   };
 
   const handleAddMovement = (movement: FinanceMovement) => {
@@ -201,6 +374,7 @@ export default function App() {
       ...prev,
       financeMovements: [movement, ...prev.financeMovements],
     }));
+    void dispatchSheetsWrite('addFinanceMovement', { movement });
   };
 
   const handleAnnulMovement = (
@@ -238,6 +412,7 @@ export default function App() {
         ),
       };
     });
+    void dispatchSheetsWrite('annulFinanceMovement', { serviceId, movementId, isInitial, reason });
   };
 
   const handleIdentifyPayment = (movementId: string, category: 'PROVEEDOR' | 'SUBAGENTE') => {
@@ -255,6 +430,7 @@ export default function App() {
           : m
       ),
     }));
+    void dispatchSheetsWrite('classifyFinanceMovement', { movementId, category });
   };
 
   const handleSaveVehicle = (vehicle: FleetVehicle, isEdit: boolean) => {
@@ -265,6 +441,7 @@ export default function App() {
         ? prev.vehicles.map((v) => (v.id === vehicle.id ? vehicle : v))
         : [...prev.vehicles, vehicle],
     }));
+    void dispatchSheetsWrite('saveVehicleRecord', { kind: 'vehicle', record: vehicle });
   };
 
   const handleSaveTrip = (trip: VehicleTrip, isEdit: boolean) => {
@@ -275,6 +452,7 @@ export default function App() {
         ? prev.vehicleTrips.map((t) => (t.id === trip.id ? trip : t))
         : [trip, ...prev.vehicleTrips],
     }));
+    void dispatchSheetsWrite('saveVehicleRecord', { kind: 'trip', record: trip });
   };
 
   const handleSaveFill = (fill: FuelFill, isEdit: boolean) => {
@@ -285,6 +463,7 @@ export default function App() {
         ? prev.fuelFills.map((f) => (f.id === fill.id ? fill : f))
         : [fill, ...prev.fuelFills],
     }));
+    void dispatchSheetsWrite('saveVehicleRecord', { kind: 'fuel', record: fill });
   };
 
   const handleCreateFinanceFromVessel = (vessel: Vessel) => {
@@ -312,6 +491,7 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-white text-[#1d1d1f]">
       <Navbar
         brandName={state.siteContent.brandName}
+        logoImage={state.siteContent.logoImage}
         activeSection={activeSection}
         currentRole={currentRole}
         onNavigate={(sec) => handleNavigate(sec)}
@@ -326,6 +506,8 @@ export default function App() {
             financeServices={state.financeServices}
             financeMovements={state.financeMovements}
             siteContent={state.siteContent}
+            sheetsConfig={state.sheetsConfig}
+            isSyncingSheets={isSyncingSheets}
             permissions={permissions}
             activeOperatorName={activeOperatorName}
             onNavigate={handleNavigate}
@@ -335,6 +517,7 @@ export default function App() {
               if (permissions.canAnalyzeEmail) setEmailModalOpen(true);
             }}
             onOpenShareRequirements={() => setHomeShareOpen(true)}
+            onSyncSheets={() => void handleSyncFromSheets()}
           />
         )}
 
@@ -404,14 +587,26 @@ export default function App() {
         )}
       </main>
 
-      {/* Quiet Apple-style Footer */}
+      {/* Quiet Apple-style Full-Screen Footer with ISS Brand Mark */}
       <footer className="border-t border-[#e8e8ed] bg-[#f5f5f7]">
-        <div className="mx-auto max-w-[1200px] px-5 py-7 lg:px-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-[12px] text-[#6e6e73]">
-          <div>
-            <p className="font-display font-semibold text-[#1d1d1f]">
-              {state.siteContent.companyName}
-            </p>
-            <p className="mt-0.5">{state.siteContent.footerTagline}</p>
+        <div className="mx-auto w-full max-w-[1840px] px-5 py-7 sm:px-8 lg:px-12 xl:px-14 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-[12px] text-[#6e6e73]">
+          <div className="flex items-center gap-3.5">
+            {state.siteContent.logoImage && (
+              <span className="inline-flex items-center rounded-lg bg-[#0e2a44] px-2 py-1 shrink-0">
+                <img
+                  src={state.siteContent.logoImage}
+                  alt={state.siteContent.companyName}
+                  referrerPolicy="no-referrer"
+                  className="h-5 w-auto object-contain block"
+                />
+              </span>
+            )}
+            <div>
+              <p className="font-display font-semibold text-[#1d1d1f]">
+                {state.siteContent.companyName}
+              </p>
+              <p className="mt-0.5">{state.siteContent.footerTagline}</p>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-5">
             <button
@@ -454,6 +649,7 @@ export default function App() {
         requirements={state.requirements}
         permissions={permissions}
         activeOperatorName={activeOperatorName}
+        logoImage={state.siteContent.logoImage}
         onClose={() => setSelectedVesselId(null)}
         onUpdateVessel={handleUpdateVessel}
         onCreateFinanceFromVessel={handleCreateFinanceFromVessel}
@@ -486,15 +682,19 @@ export default function App() {
         }}
       />
 
-      {/* Admin CMS Studio Modal (Texts, Photos, Users) */}
+      {/* Admin CMS Studio Modal (Texts, Logo & Photos, Users, Google Sheets) */}
       <AdminStudioModal
         open={adminStudioOpen && permissions.canEditSiteContent}
         initialTab={adminStudioTab}
         siteContent={state.siteContent}
         operators={state.operators}
+        sheetsConfig={state.sheetsConfig}
+        isSyncingSheets={isSyncingSheets}
         onClose={() => setAdminStudioOpen(false)}
         onSaveSiteContent={handleSaveSiteContent}
         onSaveOperators={handleSaveOperators}
+        onSaveSheetsConfig={handleSaveSheetsConfig}
+        onSyncSheetsNow={handleSyncFromSheets}
       />
 
       {/* Global Share Requirements Report Modal (launched from Inicio) */}

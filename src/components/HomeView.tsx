@@ -9,6 +9,8 @@ import {
   Users,
   Mail,
   Share2,
+  RefreshCw,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type {
   AgencyDivision,
@@ -16,6 +18,7 @@ import type {
   FinanceMovement,
   FinanceService,
   Requirement,
+  SheetsSyncConfig,
   SiteContentConfig,
   Vessel,
   VesselAlert,
@@ -32,13 +35,16 @@ interface HomeViewProps {
   financeServices: FinanceService[];
   financeMovements: FinanceMovement[];
   siteContent: SiteContentConfig;
+  sheetsConfig: SheetsSyncConfig;
+  isSyncingSheets: boolean;
   permissions: RolePermissions;
   activeOperatorName?: string;
   onNavigate: (section: AppSection, division?: AgencyDivision) => void;
   onSelectVessel: (vessel: Vessel) => void;
-  onOpenAdminStudio: (tab: 'textos' | 'fotos' | 'usuarios') => void;
+  onOpenAdminStudio: (tab: 'textos' | 'fotos' | 'usuarios' | 'sheets') => void;
   onOpenEmailAnalyzer: () => void;
   onOpenShareRequirements: () => void;
+  onSyncSheets: () => void;
 }
 
 export function HomeView({
@@ -47,6 +53,8 @@ export function HomeView({
   financeServices,
   financeMovements,
   siteContent,
+  sheetsConfig,
+  isSyncingSheets,
   permissions,
   activeOperatorName,
   onNavigate,
@@ -54,6 +62,7 @@ export function HomeView({
   onOpenAdminStudio,
   onOpenEmailAnalyzer,
   onOpenShareRequirements,
+  onSyncSheets,
 }: HomeViewProps) {
   const [vesselFilter, setVesselFilter] = useState<'todas' | 'alertas'>('todas');
   const [divisionFilter, setDivisionFilter] = useState<'TODAS' | AgencyDivision>('TODAS');
@@ -103,9 +112,9 @@ export function HomeView({
       {/* Contextual Role Bar (Admin CMS shortcuts or Operator bar; Public stays completely clean) */}
       {permissions.canEditSiteContent && (
         <div className="border-b border-[#e8e8ed] bg-[#f5f5f7]">
-          <div className="mx-auto max-w-[1200px] px-5 py-2.5 lg:px-8 flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
+          <div className="mx-auto w-full max-w-[1840px] px-5 py-2.5 sm:px-8 lg:px-12 xl:px-14 flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
             <span className="font-medium text-[#1d1d1f]">
-              Modo Administrador · Puedes editar textos, fotografías, usuarios y todos los registros.
+              Modo Administrador · Edita textos, logo, usuarios y enlace con Google Sheets.
             </span>
             <div className="flex flex-wrap items-center gap-4">
               <button
@@ -120,7 +129,7 @@ export function HomeView({
                 onClick={() => onOpenAdminStudio('fotos')}
                 className="inline-flex items-center gap-1.5 font-medium text-[#0071e3] hover:underline"
               >
-                <ImageIcon className="h-3.5 w-3.5" /> Cambiar fotos
+                <ImageIcon className="h-3.5 w-3.5" /> Logo y fotos
               </button>
               <button
                 type="button"
@@ -128,6 +137,26 @@ export function HomeView({
                 className="inline-flex items-center gap-1.5 font-medium text-[#0071e3] hover:underline"
               >
                 <Users className="h-3.5 w-3.5" /> Usuarios
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAdminStudio('sheets')}
+                className="inline-flex items-center gap-1.5 font-medium text-[#15803d] hover:underline"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" /> Google Sheets
+              </button>
+              <button
+                type="button"
+                onClick={onSyncSheets}
+                disabled={isSyncingSheets}
+                className="inline-flex items-center gap-1.5 font-medium text-[#1d1d1f] hover:text-[#0071e3] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncingSheets ? 'animate-spin' : ''}`} />
+                {isSyncingSheets
+                  ? 'Sincronizando…'
+                  : sheetsConfig.lastSyncStatus === 'synced'
+                    ? 'Actualizar Sheets'
+                    : 'Sincronizar Sheets'}
               </button>
               <button
                 type="button"
@@ -143,24 +172,35 @@ export function HomeView({
 
       {permissions.role === 'user' && (
         <div className="border-b border-[#e8e8ed] bg-[#f5f5f7]">
-          <div className="mx-auto max-w-[1200px] px-5 py-2.5 lg:px-8 flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
+          <div className="mx-auto w-full max-w-[1840px] px-5 py-2.5 sm:px-8 lg:px-12 xl:px-14 flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
             <span className="text-[#1d1d1f]">
-              Operador activo: <strong>{activeOperatorName || 'Operaciones ISS'}</strong> · Captura de bitácoras, correos y recorridos habilitada.
+              Operador activo: <strong>{activeOperatorName || 'Operaciones ISS'}</strong> · Captura de bitácoras, correos y recorridos enlazada a Sheets.
             </span>
-            <button
-              type="button"
-              onClick={onOpenEmailAnalyzer}
-              className="inline-flex items-center gap-1.5 font-medium text-[#0071e3] hover:underline"
-            >
-              <Mail className="h-3.5 w-3.5" /> Pegar y analizar correo
-            </button>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={onSyncSheets}
+                disabled={isSyncingSheets}
+                className="inline-flex items-center gap-1.5 font-medium text-[#1d1d1f] hover:text-[#0071e3] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncingSheets ? 'animate-spin' : ''}`} />
+                {isSyncingSheets ? 'Sincronizando…' : 'Actualizar desde Sheets'}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenEmailAnalyzer}
+                className="inline-flex items-center gap-1.5 font-medium text-[#0071e3] hover:underline"
+              >
+                <Mail className="h-3.5 w-3.5" /> Pegar y analizar correo
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Apple-style Editorial Hero */}
-      <section className="relative mx-auto max-w-[1200px] px-5 pt-6 pb-10 lg:px-8 lg:pt-8">
-        <div className="relative overflow-hidden rounded-[28px] bg-[#0f1724] min-h-[430px] lg:min-h-[480px] flex items-end">
+      {/* Apple-style Full-Screen Editorial Hero with Official ISS Brand Mark */}
+      <section className="relative mx-auto w-full max-w-[1840px] px-5 pt-6 pb-10 sm:px-8 lg:px-12 xl:px-14 lg:pt-8">
+        <div className="relative overflow-hidden rounded-[28px] bg-[#0f1724] min-h-[420px] lg:min-h-[470px] flex items-end">
           <img
             src={siteContent.heroImage}
             alt="Portada operativa marítima"
@@ -171,17 +211,30 @@ export function HomeView({
             className="absolute inset-0"
             style={{
               background:
-                'linear-gradient(95deg, rgba(11,18,30,0.86) 0%, rgba(11,18,30,0.58) 50%, rgba(11,18,30,0.16) 100%)',
+                'linear-gradient(95deg, rgba(11,18,30,0.88) 0%, rgba(11,18,30,0.58) 52%, rgba(11,18,30,0.28) 100%)',
             }}
           />
-          <div className="relative z-10 w-full max-w-2xl px-7 py-10 sm:px-12 sm:py-14">
-            <p className="text-[13px] font-medium tracking-[0.02em] text-white/75">
+
+          {/* Official Inchcape Shipping Services Logo — Top Right of Hero */}
+          {siteContent.logoImage && (
+            <div className="absolute right-6 top-6 sm:right-10 sm:top-9 z-10 pointer-events-none select-none">
+              <img
+                src={siteContent.logoImage}
+                alt={siteContent.companyName}
+                referrerPolicy="no-referrer"
+                className="h-11 sm:h-14 lg:h-16 w-auto object-contain drop-shadow-[0_4px_18px_rgba(0,0,0,0.45)]"
+              />
+            </div>
+          )}
+
+          <div className="relative z-10 w-full max-w-3xl px-7 py-10 pt-24 sm:px-12 sm:py-14">
+            <p className="text-[13px] font-medium tracking-[0.02em] text-white/80">
               {siteContent.heroEyebrow} · {todayFormatted}
             </p>
-            <h1 className="mt-3 font-display text-[clamp(2.25rem,4.4vw,3.4rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-white text-balance">
+            <h1 className="mt-3 font-display text-[clamp(2.25rem,4.2vw,3.6rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-white text-balance">
               {siteContent.heroTitle}
             </h1>
-            <p className="mt-4 max-w-xl text-[16px] leading-[1.55] text-white/80">
+            <p className="mt-4 max-w-2xl text-[16px] leading-[1.55] text-white/80">
               {siteContent.heroSubtitle}
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-4">
@@ -243,7 +296,7 @@ export function HomeView({
 
       {/* Redesigned Section 1: Escalas en seguimiento — Apple-style Visual Vessel Board */}
       <section className="border-t border-[#e8e8ed] bg-[#f5f5f7] py-14">
-        <div className="mx-auto max-w-[1200px] px-5 lg:px-8">
+        <div className="mx-auto w-full max-w-[1840px] px-5 sm:px-8 lg:px-12 xl:px-14">
           <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
             <div>
               <p className="text-[12.5px] font-medium text-[#6e6e73]">Control Marítimo en Curso</p>
@@ -315,7 +368,7 @@ export function HomeView({
           </div>
 
           {displayedVessels.length > 0 ? (
-            <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className="mt-8 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
               {displayedVessels.map((v) => {
                 const vAlerts = alertsByVessel.get(v.id) || [];
                 const topAlert = vAlerts[0];
@@ -415,7 +468,7 @@ export function HomeView({
 
       {/* Redesigned Section 2: Requerimientos activos — Visual Action Deck with Direct Share Button */}
       <section className="border-t border-[#e8e8ed] bg-white py-14">
-        <div className="mx-auto max-w-[1200px] px-5 lg:px-8">
+        <div className="mx-auto w-full max-w-[1840px] px-5 sm:px-8 lg:px-12 xl:px-14">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="text-[12.5px] font-medium text-[#6e6e73]">Mesa de Operaciones</p>
@@ -447,7 +500,7 @@ export function HomeView({
           </div>
 
           {openReqs.length > 0 ? (
-            <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className="mt-8 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
               {openReqs.map((req) => {
                 const latestNote = getLatestObservation(req.observaciones);
                 return (
@@ -511,7 +564,7 @@ export function HomeView({
 
       {/* Compact Dark Obsidian Revenue & Finance Executive Showcase */}
       <section className="border-t border-[#e8e8ed] bg-[#f5f5f7] py-14">
-        <div className="mx-auto max-w-[1200px] px-5 lg:px-8">
+        <div className="mx-auto w-full max-w-[1840px] px-5 sm:px-8 lg:px-12 xl:px-14">
           <div className="rounded-[24px] bg-[#1d1d1f] p-8 sm:p-10 text-white">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
               <div className="lg:col-span-6">

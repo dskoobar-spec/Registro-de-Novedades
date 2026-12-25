@@ -10,7 +10,7 @@ interface RoleSwitcherModalProps {
   onClose: () => void;
   onSelectRole: (role: UserRole) => void;
   onSelectOperator: (operatorId: string) => void;
-  onOpenAdminStudio: (tab?: 'textos' | 'fotos' | 'usuarios') => void;
+  onOpenAdminStudio: (tab?: 'textos' | 'fotos' | 'usuarios' | 'sheets') => void;
   onOpenEmailAnalyzer: () => void;
 }
 

@@ -202,7 +202,7 @@ export function RequirementsView({
   };
 
   return (
-    <div className="mx-auto max-w-[1240px] px-5 py-10 lg:px-8">
+    <div className="mx-auto w-full max-w-[1840px] px-5 py-10 sm:px-8 lg:px-12 xl:px-14">
       {/* Executive Page Header */}
       <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-2xl">

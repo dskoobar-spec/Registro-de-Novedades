@@ -121,7 +121,7 @@ export function FleetView({
   };
 
   return (
-    <div className="mx-auto max-w-[1200px] px-5 py-10 lg:px-8">
+    <div className="mx-auto w-full max-w-[1840px] px-5 py-10 sm:px-8 lg:px-12 xl:px-14">
       {/* Page Header & Apple Segmented Division Switch */}
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -241,7 +241,7 @@ export function FleetView({
         </div>
 
         {activeList.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
             {activeList.map((v) => (
               <button
                 key={v.id}

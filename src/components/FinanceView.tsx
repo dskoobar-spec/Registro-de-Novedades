@@ -326,7 +326,7 @@ export function FinanceView({
   };
 
   return (
-    <div className="mx-auto max-w-[1200px] px-5 py-10 lg:px-8 space-y-10">
+    <div className="mx-auto w-full max-w-[1840px] px-5 py-10 sm:px-8 lg:px-12 xl:px-14 space-y-10">
       {/* Header */}
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
