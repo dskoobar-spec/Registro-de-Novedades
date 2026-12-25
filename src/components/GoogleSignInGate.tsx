@@ -2,11 +2,13 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ExternalLink,
   KeyRound,
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
 import type { SiteContentConfig } from '../types/iss.ts';
+import { isEmbeddedInIframe, type GoogleAuthErrorDetails } from '../utils/googleAuth.ts';
 import { GoogleSignInButton } from './GoogleSignInButton.tsx';
 
 interface GoogleSignInGateProps {
@@ -14,7 +16,9 @@ interface GoogleSignInGateProps {
   isSigningInGoogle: boolean;
   isSigningInOperator: boolean;
   notice: string | null;
+  authErrorDetails?: GoogleAuthErrorDetails | null;
   onAdminGoogleSignIn: () => void;
+  onAdminBasicGoogleSignIn: () => void;
   onOperatorSignIn: (username: string, passcode: string) => Promise<void>;
 }
 
@@ -23,13 +27,18 @@ export function GoogleSignInGate({
   isSigningInGoogle,
   isSigningInOperator,
   notice,
+  authErrorDetails,
   onAdminGoogleSignIn,
+  onAdminBasicGoogleSignIn,
   onOperatorSignIn,
 }: GoogleSignInGateProps) {
   const [mode, setMode] = useState<'operator' | 'admin'>('operator');
   const [username, setUsername] = useState('');
   const [passcode, setPasscode] = useState('');
   const [localError, setLocalError] = useState('');
+
+  const embeddedInIframe = isEmbeddedInIframe();
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
 
   const handleOperatorSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,7 +56,7 @@ export function GoogleSignInGate({
     }
   };
 
-  const activeError = localError || notice;
+  const activeError = localError || authErrorDetails?.message || notice;
 
   return (
     <div className="min-h-screen bg-[#f5f5f7] text-[#1d1d1f] flex flex-col">
@@ -165,9 +174,31 @@ export function GoogleSignInGate({
             </div>
 
             {activeError && (
-              <div className="mt-5 rounded-2xl border border-[#fecaca] bg-[#fef2f2] px-4 py-3 text-[13px] text-[#991b1b] flex items-start gap-2.5">
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>{activeError}</span>
+              <div className="mt-5 rounded-2xl border border-[#fecaca] bg-[#fef2f2] px-4 py-3 text-[13px] text-[#991b1b] space-y-2">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p>{activeError}</p>
+                    {authErrorDetails?.code && !localError && (
+                      <p className="font-mono text-[11px] text-[#b91c1c]/80">
+                        Código: {authErrorDetails.code}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {mode === 'admin' && (authErrorDetails?.suggestNewTab || embeddedInIframe) && currentUrl && (
+                  <div className="pl-6 pt-0.5">
+                    <a
+                      href={currentUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#fca5a5] px-3.5 py-1.5 text-[12px] font-medium text-[#991b1b] hover:bg-[#fee2e2]"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Abrir en pestaña nueva para iniciar sesión
+                    </a>
+                  </div>
+                )}
               </div>
             )}
 
@@ -235,6 +266,30 @@ export function GoogleSignInGate({
                     disabled={isSigningInGoogle}
                     label={isSigningInGoogle ? 'Conectando con Google…' : 'Sign in with Google'}
                   />
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={isSigningInGoogle}
+                      onClick={onAdminBasicGoogleSignIn}
+                      className="text-[12.5px] font-medium text-[#0071e3] hover:underline disabled:opacity-50"
+                    >
+                      Entrar solo como Administrador (conectar Sheets después)
+                    </button>
+
+                    {embeddedInIframe && currentUrl && (
+                      <a
+                        href={currentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#6e6e73] hover:text-[#1d1d1f]"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Abrir en pestaña nueva
+                      </a>
+                    )}
+                  </div>
+
                   <p className="inline-flex items-center gap-1.5 text-[12px] text-[#6e6e73]">
                     <ShieldCheck className="h-3.5 w-3.5 text-[#0071e3] shrink-0" />
                     Solo el Administrador vincula Google Sheets; tus operadores usan su usuario propio.

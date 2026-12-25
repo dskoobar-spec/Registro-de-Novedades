@@ -25,10 +25,12 @@ import {
 import { getRolePermissions } from './utils/permissions.ts';
 import {
   clearCachedAccessToken,
+  formatGoogleAuthError,
   googleSignIn,
   initAuth,
   isAdminEmail,
   logout,
+  type GoogleAuthErrorDetails,
 } from './utils/googleAuth.ts';
 import {
   extractSpreadsheetId,
@@ -145,6 +147,7 @@ export default function App() {
   const [isLoggingInGoogle, setIsLoggingInGoogle] = useState(false);
   const [isLoggingInOperator, setIsLoggingInOperator] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [authErrorDetails, setAuthErrorDetails] = useState<GoogleAuthErrorDetails | null>(null);
   const [syncErrorNotice, setSyncErrorNotice] = useState<string | null>(null);
 
   const [state, setState] = useState<IssAppState>(() => ({
@@ -377,7 +380,7 @@ export default function App() {
     if (!isAdminAccount) return null;
     if (accessTokenRef.current) return accessTokenRef.current;
     try {
-      const result = await googleSignIn();
+      const result = await googleSignIn({ includeSheetsScope: true });
       if (!result) return null;
       if (!isAdminEmail(result.user.email)) {
         await logout();
@@ -386,15 +389,26 @@ export default function App() {
       }
       setAdminUser(result.user);
       setAccessToken(result.accessToken);
+      if (!result.accessToken) {
+        setState((prev) => ({
+          ...prev,
+          sheetsConfig: {
+            ...prev.sheetsConfig,
+            lastSyncStatus: 'unauthorized',
+            lastSyncMessage:
+              'Marca la casilla de permiso de Google Sheets en la ventana de Google para sincronizar tu hoja.',
+          },
+        }));
+      }
       return result.accessToken;
-    } catch {
+    } catch (err) {
+      const details = formatGoogleAuthError(err);
       setState((prev) => ({
         ...prev,
         sheetsConfig: {
           ...prev.sheetsConfig,
           lastSyncStatus: 'unauthorized',
-          lastSyncMessage:
-            'Autoriza el acceso de Google Sheets en la ventana emergente para sincronizar.',
+          lastSyncMessage: details.message,
         },
       }));
       return null;
@@ -506,12 +520,13 @@ export default function App() {
     [isAdminAccount, ensureSheetsAccessToken, adminUser]
   );
 
-  // Admin Login with Google
-  const handleAdminGoogleLogin = async () => {
+  // Admin Login with Google (with or without Sheets scope)
+  const handleAdminGoogleLogin = async (includeSheetsScope = true) => {
     setIsLoggingInGoogle(true);
     setAuthNotice(null);
+    setAuthErrorDetails(null);
     try {
-      const result = await googleSignIn();
+      const result = await googleSignIn({ includeSheetsScope });
       if (!result) return;
       if (!isAdminEmail(result.user.email)) {
         await logout();
@@ -526,14 +541,18 @@ export default function App() {
       setAccessToken(result.accessToken);
       setOperatorSession(null);
       setAdminPreviewRole('admin');
-      if (sheetsConfigRef.current.autoSync && sheetsConfigRef.current.spreadsheetId) {
+      if (
+        result.accessToken &&
+        sheetsConfigRef.current.autoSync &&
+        sheetsConfigRef.current.spreadsheetId
+      ) {
         void handleSyncFromSheets(undefined, result.accessToken);
       }
     } catch (err) {
       console.error('Admin Google login failed:', err);
-      setAuthNotice(
-        'El inicio de sesión con Google se canceló o fue bloqueado. Permite ventanas emergentes e inténtalo de nuevo.'
-      );
+      const details = formatGoogleAuthError(err);
+      setAuthErrorDetails(details);
+      setAuthNotice(details.message);
     } finally {
       setIsLoggingInGoogle(false);
     }
@@ -1168,7 +1187,9 @@ export default function App() {
         isSigningInGoogle={isLoggingInGoogle}
         isSigningInOperator={isLoggingInOperator}
         notice={authNotice}
-        onAdminGoogleSignIn={() => void handleAdminGoogleLogin()}
+        authErrorDetails={authErrorDetails}
+        onAdminGoogleSignIn={() => void handleAdminGoogleLogin(true)}
+        onAdminBasicGoogleSignIn={() => void handleAdminGoogleLogin(false)}
         onOperatorSignIn={handleOperatorLogin}
       />
     );
