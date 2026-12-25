@@ -125,11 +125,15 @@ export function RoleSwitcherModal({
                 onChange={(e) => onSelectOperator(e.target.value)}
                 className="mt-1.5 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13.5px]"
               >
-                {activeOperators.map((op) => (
-                  <option key={op.id} value={op.id}>
-                    {op.nombre} — {op.area}
-                  </option>
-                ))}
+                {activeOperators.length === 0 ? (
+                  <option value="">Operador ISS (sin usuarios registrados aún)</option>
+                ) : (
+                  activeOperators.map((op) => (
+                    <option key={op.id} value={op.id}>
+                      {op.nombre} — {op.area}
+                    </option>
+                  ))
+                )}
               </select>
             </label>
             <button

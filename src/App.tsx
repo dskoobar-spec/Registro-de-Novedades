@@ -42,13 +42,39 @@ import { RoleSwitcherModal } from './components/RoleSwitcherModal.tsx';
 import { AdminStudioModal, type AdminStudioTab } from './components/AdminStudioModal.tsx';
 import { ShareRequirementsModal } from './components/ShareRequirementsModal.tsx';
 
-const STORAGE_KEY = 'iss_marine_operations_state_v1';
+const LEGACY_STORAGE_KEY = 'iss_marine_operations_state_v1';
+const STORAGE_KEY = 'iss_marine_operations_state_v2';
 const ROLE_STORAGE_KEY = 'iss_marine_operations_role_v1';
 
 function loadInitialState(): IssAppState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return SEED_DATA;
+    if (!raw) {
+      // Preserve custom branding / Sheets URL from v1 while starting with zero demo records
+      const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacyRaw) {
+        try {
+          const legacy = JSON.parse(legacyRaw) as Partial<IssAppState>;
+          window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+          return {
+            ...SEED_DATA,
+            siteContent: {
+              ...DEFAULT_SITE_CONTENT,
+              ...(legacy.siteContent || {}),
+              logoImage: legacy.siteContent?.logoImage || DEFAULT_SITE_CONTENT.logoImage,
+            },
+            sheetsConfig: {
+              ...DEFAULT_SHEETS_CONFIG,
+              ...(legacy.sheetsConfig || {}),
+              scriptUrl: legacy.sheetsConfig?.scriptUrl || DEFAULT_SHEETS_CONFIG.scriptUrl,
+            },
+          };
+        } catch {
+          window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+        }
+      }
+      return SEED_DATA;
+    }
     const parsed = JSON.parse(raw) as Partial<IssAppState>;
     if (!parsed || !Array.isArray(parsed.vessels) || !Array.isArray(parsed.financeServices)) {
       return SEED_DATA;
@@ -58,21 +84,18 @@ function loadInitialState(): IssAppState {
         ...v,
         estatus: normalizeVesselStatus(v.estatus),
       })),
-      requirements: parsed.requirements || SEED_DATA.requirements,
+      requirements: Array.isArray(parsed.requirements) ? parsed.requirements : [],
       financeServices: parsed.financeServices,
-      financeMovements: parsed.financeMovements || SEED_DATA.financeMovements,
-      vehicles: parsed.vehicles || SEED_DATA.vehicles,
-      vehicleTrips: parsed.vehicleTrips || SEED_DATA.vehicleTrips,
-      fuelFills: parsed.fuelFills || SEED_DATA.fuelFills,
+      financeMovements: Array.isArray(parsed.financeMovements) ? parsed.financeMovements : [],
+      vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : [],
+      vehicleTrips: Array.isArray(parsed.vehicleTrips) ? parsed.vehicleTrips : [],
+      fuelFills: Array.isArray(parsed.fuelFills) ? parsed.fuelFills : [],
       siteContent: {
         ...DEFAULT_SITE_CONTENT,
         ...(parsed.siteContent || {}),
         logoImage: parsed.siteContent?.logoImage || DEFAULT_SITE_CONTENT.logoImage,
       },
-      operators:
-        Array.isArray(parsed.operators) && parsed.operators.length > 0
-          ? parsed.operators
-          : DEFAULT_OPERATORS,
+      operators: Array.isArray(parsed.operators) ? parsed.operators : DEFAULT_OPERATORS,
       sheetsConfig: {
         ...DEFAULT_SHEETS_CONFIG,
         ...(parsed.sheetsConfig || {}),
@@ -167,24 +190,19 @@ export default function App() {
       if (res.ok) {
         setState((prev) => ({
           ...prev,
-          vessels: res.vessels.length > 0 ? res.vessels : prev.vessels,
-          requirements: res.requirements.length > 0 ? res.requirements : prev.requirements,
-          financeServices:
-            res.financeServices && res.financeServices.length > 0
-              ? res.financeServices
-              : prev.financeServices,
-          financeMovements:
-            res.financeMovements && res.financeMovements.length > 0
-              ? res.financeMovements
-              : prev.financeMovements,
-          vehicles:
-            res.vehicles && res.vehicles.length > 0 ? res.vehicles : prev.vehicles,
-          vehicleTrips:
-            res.vehicleTrips && res.vehicleTrips.length > 0
-              ? res.vehicleTrips
-              : prev.vehicleTrips,
-          fuelFills:
-            res.fuelFills && res.fuelFills.length > 0 ? res.fuelFills : prev.fuelFills,
+          vessels: res.vessels,
+          requirements: res.requirements,
+          financeServices: Array.isArray(res.financeServices)
+            ? res.financeServices
+            : prev.financeServices,
+          financeMovements: Array.isArray(res.financeMovements)
+            ? res.financeMovements
+            : prev.financeMovements,
+          vehicles: Array.isArray(res.vehicles) ? res.vehicles : prev.vehicles,
+          vehicleTrips: Array.isArray(res.vehicleTrips)
+            ? res.vehicleTrips
+            : prev.vehicleTrips,
+          fuelFills: Array.isArray(res.fuelFills) ? res.fuelFills : prev.fuelFills,
           sheetsConfig: {
             ...prev.sheetsConfig,
             scriptUrl: targetUrl,
@@ -484,7 +502,14 @@ export default function App() {
   const handleResetDemo = () => {
     if (!permissions.canResetDemo) return;
     window.localStorage.removeItem(STORAGE_KEY);
-    setState(SEED_DATA);
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    setState((prev) => ({
+      ...SEED_DATA,
+      siteContent: prev.siteContent,
+      sheetsConfig: prev.sheetsConfig,
+      operators: prev.operators,
+    }));
+    void handleSyncFromSheets();
   };
 
   return (
@@ -636,7 +661,7 @@ export default function App() {
                 onClick={handleResetDemo}
                 className="inline-flex items-center gap-1 text-[#86868b] hover:text-[#1d1d1f]"
               >
-                <RotateCcw className="h-3 w-3" /> Restaurar datos iniciales
+                <RotateCcw className="h-3 w-3" /> Limpiar caché y recargar Sheets
               </button>
             )}
           </div>

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { FinanceService, Requirement, Vessel } from '../types/iss.ts';
+import type { Requirement } from '../types/iss.ts';
 import {
-  computePortActivity,
   computeRequestTypeRecurrence,
+  computeRequirementPortActivity,
   normalizePortDisplayName,
 } from './metricsAnalytics.ts';
 
@@ -14,54 +14,7 @@ test('normalizePortDisplayName unifies Mexican port casing, accents, and termina
   assert.equal(normalizePortDisplayName(''), 'Por confirmar');
 });
 
-test('computePortActivity ranks ports by combined vessels, requirements, and finance files', () => {
-  const vessels: Vessel[] = [
-    {
-      id: 'v1',
-      buque: 'MV ATLANTIC LARCH',
-      puerto: 'Manzanillo',
-      terminal: 'SSA',
-      division: 'Husbandry Agent',
-      estatus: 'Atracado',
-      operacion: 'Descarga',
-      cantidad: '25,000 MT',
-      eta: '2026-12-02 08:00',
-      etb: '2026-12-02 12:00',
-      etd: '2026-12-04 18:00',
-      job: 'J-101',
-      daDesk: 'DA-1',
-      anticipo: 'OK',
-      imo: '9876543',
-      grt: '22000',
-      loa: '180',
-      beam: '28',
-      sistemaActualizado: true,
-      bitacora: '',
-    },
-    {
-      id: 'v2',
-      buque: 'MT STENA IMPERATIVE',
-      puerto: 'Pajaritos',
-      terminal: 'Pajaritos',
-      division: 'Charter Agent',
-      estatus: 'En tránsito',
-      operacion: 'Descarga ULSD',
-      cantidad: '40,000 MT',
-      eta: '2026-12-05 08:00',
-      etb: 'TBC',
-      etd: 'TBC',
-      job: 'J-102',
-      daDesk: 'DA-2',
-      anticipo: 'Pendiente',
-      imo: '9765432',
-      grt: '30000',
-      loa: '183',
-      beam: '32',
-      sistemaActualizado: false,
-      bitacora: '',
-    },
-  ];
-
+test('computeRequirementPortActivity includes only ports mentioned in requirements and excludes placeholders', () => {
   const requirements: Requirement[] = [
     {
       id: 'r1',
@@ -97,7 +50,7 @@ test('computePortActivity ranks ports by combined vessels, requirements, and fin
       usuario: 'Ops',
       tipo: 'PDA',
       buque: 'STENA IMPERATIVE',
-      puerto: 'Coatzacoalcos',
+      puerto: 'Pajaritos',
       asunto: 'PDA',
       requerimiento: 'Proforma',
       observaciones: '',
@@ -105,52 +58,43 @@ test('computePortActivity ranks ports by combined vessels, requirements, and fin
       fechaFin: '2026-11-15 12:00',
       tiempoRespuesta: '2 h',
     },
-  ];
-
-  const finance: FinanceService[] = [
     {
-      id: 'f1',
-      creado: '2026-12-02',
-      tipo: 'Husbandry Agent',
-      buque: 'ATLANTIC LARCH',
-      puerto: 'Manzanillo',
-      cliente: 'Pacific Lines',
-      job: 'J-101',
-      moneda: 'USD',
-      venta: 5000,
-      honorarios: 1200,
-      estado: 'EN CURSO',
-      notas: '',
-      ivaVenta: '0',
-      anticipoInicial: 2000,
-      estadoAnticipoInicial: 'ACTIVO',
-      notaAnticipoInicial: '',
-      margenSubagente: 0,
+      id: 'r4',
+      fecha: '2026-12-03 10:00',
+      usuario: 'Ops',
+      tipo: 'INFORMACIÓN',
+      buque: 'POR DEFINIR',
+      puerto: 'Por confirmar',
+      asunto: 'Consulta general',
+      requerimiento: 'Consulta',
+      observaciones: '',
+      estatus: 'EN PROCESO',
+      fechaFin: '',
+      tiempoRespuesta: '',
     },
   ];
 
-  const allPorts = computePortActivity(vessels, requirements, finance, null);
-  assert.equal(allPorts[0].puerto, 'Manzanillo');
-  assert.equal(allPorts[0].buques, 1);
-  assert.equal(allPorts[0].solicitudes, 2);
-  assert.equal(allPorts[0].expedientes, 1);
-  assert.equal(allPorts[0].totalActividad, 4);
-  assert.equal(allPorts[0].topTipo, 'CREW CHANGE');
+  const ports = computeRequirementPortActivity(requirements, null);
+  assert.equal(ports.length, 2);
+  assert.equal(ports[0].puerto, 'Manzanillo');
+  assert.equal(ports[0].solicitudes, 2);
+  assert.equal(ports[0].enProceso, 1);
+  assert.equal(ports[0].finalizados, 1);
+  assert.equal(ports[0].pct, 67);
+  assert.equal(ports[0].topTipo, 'CREW CHANGE');
 
-  assert.equal(allPorts[1].puerto, 'Coatzacoalcos');
-  assert.equal(allPorts[1].totalActividad, 2);
+  assert.equal(ports[1].puerto, 'Coatzacoalcos');
+  assert.equal(ports[1].solicitudes, 1);
+  assert.equal(ports[1].topTipo, 'PDA');
 
-  // Month filter restricts to December only
-  const decOnly = computePortActivity(vessels, requirements, finance, '2026-12');
-  assert.equal(decOnly.find((p) => p.puerto === 'Coatzacoalcos')?.solicitudes, 0);
+  // Month filter restricts strictly to December requirements
+  const decPorts = computeRequirementPortActivity(requirements, '2026-12');
+  assert.equal(decPorts.length, 1);
+  assert.equal(decPorts[0].puerto, 'Manzanillo');
 
   // Request recurrence ranking
   const recurrence = computeRequestTypeRecurrence(requirements, null);
   assert.equal(recurrence[0].tipo, 'CREW CHANGE');
   assert.equal(recurrence[0].total, 2);
-  assert.equal(recurrence[0].enProceso, 1);
-  assert.equal(recurrence[0].finalizados, 1);
   assert.equal(recurrence[0].puertoPrincipal, 'Manzanillo');
-  assert.equal(recurrence[1].tipo, 'PDA');
-  assert.equal(recurrence[1].puertoPrincipal, 'Coatzacoalcos');
 });

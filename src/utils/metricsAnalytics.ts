@@ -1,11 +1,10 @@
-import type { FinanceService, Requirement, Vessel } from '../types/iss.ts';
+import type { Requirement } from '../types/iss.ts';
 
 export interface PortActivityRow {
   puerto: string;
-  buques: number;
   solicitudes: number;
-  expedientes: number;
-  totalActividad: number;
+  enProceso: number;
+  finalizados: number;
   pct: number;
   topTipo: string;
 }
@@ -63,7 +62,6 @@ export function normalizePortDisplayName(raw: string | undefined): string {
   if (CANONICAL_PORTS[key]) {
     return CANONICAL_PORTS[key];
   }
-  // Check substring match for known Mexican ports (e.g. "Manzanillo, Col.")
   for (const [alias, canonical] of Object.entries(CANONICAL_PORTS)) {
     if (key.includes(alias)) return canonical;
   }
@@ -74,9 +72,7 @@ function matchesMonth(dateStr: string | undefined, monthYm: string | null): bool
   if (!monthYm) return true;
   const raw = String(dateStr || '').trim();
   if (!raw) return false;
-  // Matches YYYY-MM-DD or YYYY-MM
   if (raw.startsWith(monthYm)) return true;
-  // Matches DD/MM/YYYY
   const dmy = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
   if (dmy) {
     return `${dmy[3]}-${dmy[2]}` === monthYm;
@@ -84,100 +80,80 @@ function matchesMonth(dateStr: string | undefined, monthYm: string | null): bool
   return false;
 }
 
-export function computePortActivity(
-  vessels: Vessel[],
+/**
+ * Computes port activity strictly from ports mentioned in Requirements.
+ * Ignores empty / placeholder ports when real ports exist, or groups them cleanly at the end.
+ */
+export function computeRequirementPortActivity(
   requirements: Requirement[],
-  financeServices: FinanceService[],
   monthYm: string | null = null
 ): PortActivityRow[] {
+  const filtered = requirements.filter((r) => matchesMonth(r.fecha, monthYm));
+  if (filtered.length === 0) return [];
+
   const map = new Map<
     string,
     {
       puerto: string;
-      buques: number;
       solicitudes: number;
-      expedientes: number;
+      enProceso: number;
+      finalizados: number;
       typeCounts: Map<string, number>;
     }
   >();
 
-  const ensurePort = (rawPort: string | undefined) => {
-    const puerto = normalizePortDisplayName(rawPort);
+  for (const r of filtered) {
+    const puerto = normalizePortDisplayName(r.puerto);
+    if (puerto === 'Por confirmar') continue;
     const key = stripAccents(puerto).toLowerCase();
     let entry = map.get(key);
     if (!entry) {
       entry = {
         puerto,
-        buques: 0,
         solicitudes: 0,
-        expedientes: 0,
+        enProceso: 0,
+        finalizados: 0,
         typeCounts: new Map<string, number>(),
       };
       map.set(key, entry);
     }
-    return entry;
-  };
-
-  for (const v of vessels) {
-    if (monthYm) {
-      const hasMonthDate =
-        matchesMonth(v.eta, monthYm) ||
-        matchesMonth(v.etb, monthYm) ||
-        matchesMonth(v.etd, monthYm);
-      if (!hasMonthDate) continue;
-    }
-    const entry = ensurePort(v.puerto);
-    entry.buques += 1;
-  }
-
-  for (const r of requirements) {
-    if (!matchesMonth(r.fecha, monthYm)) continue;
-    const entry = ensurePort(r.puerto);
     entry.solicitudes += 1;
+    if (r.estatus === 'FINALIZADO') {
+      entry.finalizados += 1;
+    } else {
+      entry.enProceso += 1;
+    }
     const tipo = String(r.tipo || 'INFORMACIÓN').trim().toUpperCase() || 'INFORMACIÓN';
     entry.typeCounts.set(tipo, (entry.typeCounts.get(tipo) || 0) + 1);
   }
 
-  for (const f of financeServices) {
-    if (!matchesMonth(f.creado, monthYm)) continue;
-    const entry = ensurePort(f.puerto);
-    entry.expedientes += 1;
-  }
-
-  const rows = Array.from(map.values())
-    .map((entry) => {
-      let topTipo = 'Sin solicitudes';
-      let topCount = 0;
-      for (const [tipo, count] of entry.typeCounts.entries()) {
-        if (count > topCount) {
-          topCount = count;
-          topTipo = tipo;
-        }
+  const rows = Array.from(map.values()).map((entry) => {
+    let topTipo = 'INFORMACIÓN';
+    let topCount = 0;
+    for (const [tipo, count] of entry.typeCounts.entries()) {
+      if (count > topCount) {
+        topCount = count;
+        topTipo = tipo;
       }
-      const totalActividad = entry.buques + entry.solicitudes + entry.expedientes;
-      return {
-        puerto: entry.puerto,
-        buques: entry.buques,
-        solicitudes: entry.solicitudes,
-        expedientes: entry.expedientes,
-        totalActividad,
-        pct: 0,
-        topTipo,
-      };
-    })
-    .filter((row) => row.totalActividad > 0);
+    }
+    return {
+      puerto: entry.puerto,
+      solicitudes: entry.solicitudes,
+      enProceso: entry.enProceso,
+      finalizados: entry.finalizados,
+      pct: 0,
+      topTipo,
+    };
+  });
 
-  const grandTotal = rows.reduce((sum, r) => sum + r.totalActividad, 0) || 1;
+  const totalWithPort = rows.reduce((sum, r) => sum + r.solicitudes, 0) || 1;
   for (const row of rows) {
-    row.pct = Math.round((row.totalActividad / grandTotal) * 100);
+    row.pct = Math.round((row.solicitudes / totalWithPort) * 100);
   }
 
   rows.sort((a, b) => {
-    // Keep "Por confirmar" at the bottom when real ports exist
-    if (a.puerto === 'Por confirmar' && b.puerto !== 'Por confirmar') return 1;
-    if (b.puerto === 'Por confirmar' && a.puerto !== 'Por confirmar') return -1;
-    if (b.totalActividad !== a.totalActividad) return b.totalActividad - a.totalActividad;
     if (b.solicitudes !== a.solicitudes) return b.solicitudes - a.solicitudes;
+    if (b.enProceso !== a.enProceso) return b.enProceso - a.enProceso;
     return a.puerto.localeCompare(b.puerto, 'es');
   });
 
@@ -229,7 +205,7 @@ export function computeRequestTypeRecurrence(
 
   const totalReqs = filtered.length;
   const rows: RequestTypeRow[] = Array.from(map.values()).map((entry) => {
-    let puertoPrincipal = 'Varios puertos';
+    let puertoPrincipal = 'Sin puerto';
     let maxPortCount = 0;
     for (const [port, count] of entry.portCounts.entries()) {
       if (count > maxPortCount) {

@@ -8,8 +8,8 @@ import {
   getRecentMonths,
 } from '../utils/finance.ts';
 import {
-  computePortActivity,
   computeRequestTypeRecurrence,
+  computeRequirementPortActivity,
 } from '../utils/metricsAnalytics.ts';
 
 interface MetricsViewProps {
@@ -20,7 +20,89 @@ interface MetricsViewProps {
 }
 
 type ActivityPeriod = 'all' | 'month';
-type PortMetricMode = 'total' | 'solicitudes' | 'buques';
+
+const DONUT_PALETTE = [
+  '#0071e3',
+  '#0e2a44',
+  '#0d9488',
+  '#d97706',
+  '#6366f1',
+  '#64748b',
+  '#94a3b8',
+];
+
+function MiniRingGauge({ pct, dark = false }: { pct: number; dark?: boolean }) {
+  const radius = 16;
+  const circ = 2 * Math.PI * radius;
+  const clamped = Math.max(0, Math.min(100, pct));
+  const strokeDash = (clamped / 100) * circ;
+  return (
+    <div className="relative h-11 w-11 shrink-0">
+      <svg viewBox="0 0 40 40" className="h-full w-full -rotate-90">
+        <circle
+          cx="20"
+          cy="20"
+          r={radius}
+          fill="none"
+          stroke={dark ? 'rgba(255,255,255,0.18)' : '#e8e8ed'}
+          strokeWidth="4"
+        />
+        <circle
+          cx="20"
+          cy="20"
+          r={radius}
+          fill="none"
+          stroke={dark ? '#38bdf8' : '#0071e3'}
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={`${strokeDash} ${circ}`}
+        />
+      </svg>
+      <span
+        className={`absolute inset-0 flex items-center justify-center font-mono-num text-[10px] font-semibold tabular-nums ${
+          dark ? 'text-white' : 'text-[#1d1d1f]'
+        }`}
+      >
+        {clamped}%
+      </span>
+    </div>
+  );
+}
+
+function getCurrentMonthYm(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function parseHoursFromDuration(raw: string | undefined, startStr?: string, endStr?: string): number | null {
+  const text = String(raw || '').trim().toLowerCase();
+  if (text) {
+    const hMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hora|horas)/i);
+    const mMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:m|min|mins|minuto|minutos)/i);
+    if (hMatch || mMatch) {
+      const h = hMatch ? Number(hMatch[1]) : 0;
+      const m = mMatch ? Number(mMatch[1]) : 0;
+      return h + m / 60;
+    }
+  }
+  if (startStr && endStr) {
+    const s = new Date(startStr.replace(' ', 'T')).getTime();
+    const e = new Date(endStr.replace(' ', 'T')).getTime();
+    if (!Number.isNaN(s) && !Number.isNaN(e) && e >= s) {
+      return (e - s) / 3600000;
+    }
+  }
+  return null;
+}
+
+function extractMonthYm(raw: string | undefined): string | null {
+  const s = String(raw || '').trim();
+  const iso = s.match(/^(\d{4})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}`;
+  const dmy = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}`;
+  return null;
+}
 
 export function MetricsView({
   vessels,
@@ -28,10 +110,10 @@ export function MetricsView({
   financeServices,
   financeMovements,
 }: MetricsViewProps) {
-  const [selectedMonth, setSelectedMonth] = useState('2026-12');
+  const [selectedMonth, setSelectedMonth] = useState(() => getCurrentMonthYm());
   const [currency, setCurrency] = useState<CurrencyCode>('USD');
   const [activityPeriod, setActivityPeriod] = useState<ActivityPeriod>('all');
-  const [portMetricMode, setPortMetricMode] = useState<PortMetricMode>('total');
+  const [hoveredType, setHoveredType] = useState<string | null>(null);
 
   const recentMonths = useMemo(() => getRecentMonths(selectedMonth, 6), [selectedMonth]);
 
@@ -45,45 +127,43 @@ export function MetricsView({
 
   const filterMonth = activityPeriod === 'month' ? selectedMonth : null;
 
+  // Exclusively ports mentioned in Requirements
   const portActivity = useMemo(
-    () => computePortActivity(vessels, requirements, financeServices, filterMonth),
-    [vessels, requirements, financeServices, filterMonth]
+    () => computeRequirementPortActivity(requirements, filterMonth),
+    [requirements, filterMonth]
   );
-
-  const sortedPortActivity = useMemo(() => {
-    const getVal = (row: (typeof portActivity)[number]) =>
-      portMetricMode === 'solicitudes'
-        ? row.solicitudes
-        : portMetricMode === 'buques'
-          ? row.buques
-          : row.totalActividad;
-
-    const list = portActivity.filter((r) => getVal(r) > 0);
-    const total = list.reduce((acc, r) => acc + getVal(r), 0) || 1;
-
-    return [...list]
-      .sort((a, b) => {
-        if (a.puerto === 'Por confirmar' && b.puerto !== 'Por confirmar') return 1;
-        if (b.puerto === 'Por confirmar' && a.puerto !== 'Por confirmar') return -1;
-        const diff = getVal(b) - getVal(a);
-        return diff !== 0 ? diff : a.puerto.localeCompare(b.puerto, 'es');
-      })
-      .map((row) => ({
-        ...row,
-        activeValue: getVal(row),
-        activePct: Math.round((getVal(row) / total) * 100),
-      }));
-  }, [portActivity, portMetricMode]);
 
   const requestRecurrence = useMemo(
     () => computeRequestTypeRecurrence(requirements, filterMonth),
     [requirements, filterMonth]
   );
 
-  const topPort = sortedPortActivity.find((p) => p.puerto !== 'Por confirmar') || sortedPortActivity[0] || null;
+  const topPort = portActivity[0] || null;
+  const secondaryPorts = portActivity.slice(1);
   const topRequestType = requestRecurrence[0] || null;
-  const activePortsCount = portActivity.filter((p) => p.puerto !== 'Por confirmar').length;
   const totalScopedRequests = requestRecurrence.reduce((sum, r) => sum + r.total, 0);
+
+  // Build segmented donut arcs for recurring request types
+  const donutRadius = 60;
+  const donutCirc = 2 * Math.PI * donutRadius;
+  const requestDonutSegments = useMemo(() => {
+    const total = requestRecurrence.reduce((sum, r) => sum + r.total, 0) || 1;
+    let offset = 0;
+    return requestRecurrence.map((row, idx) => {
+      const length = (row.total / total) * donutCirc;
+      const seg = {
+        ...row,
+        color: DONUT_PALETTE[idx % DONUT_PALETTE.length],
+        length,
+        offset,
+      };
+      offset += length;
+      return seg;
+    });
+  }, [requestRecurrence, donutCirc]);
+
+  const activeDonutFocus =
+    requestDonutSegments.find((s) => s.tipo === hoveredType) || requestDonutSegments[0] || null;
 
   const calcDelta = (curr: number, prev: number): string => {
     if (prev <= 0 && curr > 0) return '+100%';
@@ -92,39 +172,65 @@ export function MetricsView({
     return `${pct >= 0 ? '+' : ''}${pct}%`;
   };
 
-  // Donut: Requirements status
+  // Donut: Requirements status (live)
   const reqFinalizados = requirements.filter((r) => r.estatus === 'FINALIZADO').length;
   const reqEnProceso = requirements.filter((r) => r.estatus === 'EN PROCESO').length;
-  const reqTotal = Math.max(1, requirements.length);
-  const donePct = Math.round((reqFinalizados / reqTotal) * 100);
+  const reqTotal = requirements.length;
+  const donePct = reqTotal > 0 ? Math.round((reqFinalizados / reqTotal) * 100) : 0;
   const circumference = 2 * Math.PI * 52;
-  const doneStroke = (reqFinalizados / reqTotal) * circumference;
+  const doneStroke = reqTotal > 0 ? (reqFinalizados / reqTotal) * circumference : 0;
 
-  // Response time monthly series (hours)
-  const responseSeries = [
-    { month: 'Jul', hours: 4.8 },
-    { month: 'Ago', hours: 4.2 },
-    { month: 'Sep', hours: 3.9 },
-    { month: 'Oct', hours: 3.4 },
-    { month: 'Nov', hours: 2.8 },
-    { month: 'Dic', hours: 2.5 },
-  ];
+  // Live Response time monthly series (hours) over recentMonths
+  const responseSeries = useMemo(
+    () =>
+      recentMonths.map((ym) => {
+        const closedInMonth = requirements.filter(
+          (r) =>
+            r.estatus === 'FINALIZADO' &&
+            (extractMonthYm(r.fechaFin) === ym || extractMonthYm(r.fecha) === ym)
+        );
+        const durations = closedInMonth
+          .map((r) => parseHoursFromDuration(r.tiempoRespuesta, r.fecha, r.fechaFin))
+          .filter((h): h is number => h !== null && Number.isFinite(h));
+        const avg =
+          durations.length > 0
+            ? Math.round((durations.reduce((a, b) => a + b, 0) / durations.length) * 10) / 10
+            : 0;
+        return {
+          ym,
+          month: formatMonthShort(ym).split(' ')[0],
+          hours: avg,
+          count: durations.length,
+        };
+      }),
+    [recentMonths, requirements]
+  );
 
-  // Vessel arrival volume Jul-Dic (Charter vs Husbandry)
-  const vesselVolume = [
-    { month: 'Jul', charter: 6, husbandry: 5 },
-    { month: 'Ago', charter: 8, husbandry: 6 },
-    { month: 'Sep', charter: 7, husbandry: 8 },
-    { month: 'Oct', charter: 9, husbandry: 7 },
-    { month: 'Nov', charter: 10, husbandry: 8 },
-    {
-      month: 'Dic',
-      charter: vessels.filter((v) => v.division === 'Charter Agent').length + 4,
-      husbandry: vessels.filter((v) => v.division === 'Husbandry Agent').length + 3,
-    },
-  ];
+  const hasResponseData = responseSeries.some((p) => p.count > 0);
+  const maxResponseHours = Math.max(6, Math.ceil(Math.max(...responseSeries.map((p) => p.hours), 0) / 2) * 2);
 
-  const maxVol = Math.max(...vesselVolume.flatMap((d) => [d.charter, d.husbandry]), 10);
+  // Live Vessel arrival volume over recentMonths (Charter vs Husbandry)
+  const vesselVolume = useMemo(
+    () =>
+      recentMonths.map((ym) => {
+        const inMonth = vessels.filter(
+          (v) =>
+            extractMonthYm(v.eta) === ym ||
+            extractMonthYm(v.etb) === ym ||
+            extractMonthYm(v.etd) === ym
+        );
+        return {
+          ym,
+          month: formatMonthShort(ym).split(' ')[0],
+          charter: inMonth.filter((v) => v.division === 'Charter Agent').length,
+          husbandry: inMonth.filter((v) => v.division === 'Husbandry Agent').length,
+        };
+      }),
+    [recentMonths, vessels]
+  );
+
+  const hasVesselVolumeData = vesselVolume.some((d) => d.charter > 0 || d.husbandry > 0);
+  const maxVol = Math.max(...vesselVolume.flatMap((d) => [d.charter, d.husbandry]), 4);
 
   const revenueCards = [
     {
@@ -161,9 +267,6 @@ export function MetricsView({
       })),
     },
   ];
-
-  const maxPortValue = Math.max(...sortedPortActivity.map((p) => p.activeValue), 1);
-  const maxRequestValue = Math.max(...requestRecurrence.map((r) => r.total), 1);
 
   return (
     <div className="mx-auto w-full max-w-[1840px] px-5 py-10 sm:px-8 lg:px-12 xl:px-14 space-y-10">
@@ -268,18 +371,18 @@ export function MetricsView({
         </p>
       )}
 
-      {/* NEW SECTION: Port Activity & Recurring Request Types Registry */}
+      {/* Requirements-Driven Port Activity & Recurring Request Types (Non-Linear Bento + Donut) */}
       <section className="space-y-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between border-t border-[#e8e8ed] pt-8">
           <div>
             <p className="text-[12px] font-medium uppercase tracking-wider text-[#6e6e73]">
-              Registro de Demanda Operativa
+              Registro de Requerimientos
             </p>
             <h2 className="mt-1 font-display text-[24px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
               Actividad por puerto y solicitudes más recurrentes
             </h2>
             <p className="mt-1 text-[13.5px] text-[#6e6e73]">
-              Ranking en tiempo real alimentado por Control Marítimo, Registro General y Finanzas.
+              Calculado únicamente con base en los puertos y categorías registrados en Requerimientos.
             </p>
           </div>
 
@@ -314,15 +417,15 @@ export function MetricsView({
           <div className="p-5 sm:p-6">
             <div className="flex items-center gap-2 text-[12px] font-medium text-[#6e6e73]">
               <MapPin className="h-3.5 w-3.5 text-[#0071e3]" />
-              Puerto con mayor actividad
+              Puerto con mayor demanda
             </div>
             <p className="mt-2 font-display text-[22px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
               {topPort ? topPort.puerto : 'Sin registros'}
             </p>
             <p className="mt-1 text-[12.5px] text-[#6e6e73] tabular-nums">
               {topPort
-                ? `${topPort.totalActividad} movimientos (${topPort.buques} buques · ${topPort.solicitudes} solicitudes · ${topPort.expedientes} exp.)`
-                : 'Sin movimientos en este periodo'}
+                ? `${topPort.solicitudes} ${topPort.solicitudes === 1 ? 'solicitud' : 'solicitudes'} (${topPort.pct}%) · Principal: ${topPort.topTipo}`
+                : 'Sin requerimientos en este periodo'}
             </p>
           </div>
 
@@ -336,7 +439,7 @@ export function MetricsView({
             </p>
             <p className="mt-1 text-[12.5px] text-[#6e6e73] tabular-nums">
               {topRequestType
-                ? `${topRequestType.total} ${topRequestType.total === 1 ? 'solicitud' : 'solicitudes'} (${topRequestType.pct}% del total) · Principal: ${topRequestType.puertoPrincipal}`
+                ? `${topRequestType.total} ${topRequestType.total === 1 ? 'solicitud' : 'solicitudes'} (${topRequestType.pct}% del total) · Puerto top: ${topRequestType.puertoPrincipal}`
                 : 'Sin solicitudes en este periodo'}
             </p>
           </div>
@@ -344,118 +447,112 @@ export function MetricsView({
           <div className="p-5 sm:p-6">
             <div className="flex items-center gap-2 text-[12px] font-medium text-[#6e6e73]">
               <Anchor className="h-3.5 w-3.5 text-[#0071e3]" />
-              Cobertura operativa registrada
+              Puertos registrados en solicitudes
             </div>
             <p className="mt-2 font-display text-[22px] font-semibold tracking-[-0.02em] text-[#1d1d1f] tabular-nums">
-              {activePortsCount} {activePortsCount === 1 ? 'puerto activo' : 'puertos activos'}
+              {portActivity.length} {portActivity.length === 1 ? 'puerto' : 'puertos'}
             </p>
             <p className="mt-1 text-[12.5px] text-[#6e6e73] tabular-nums">
-              {totalScopedRequests} {totalScopedRequests === 1 ? 'solicitud analizada' : 'solicitudes analizadas'} en {requestRecurrence.length}{' '}
+              {totalScopedRequests} {totalScopedRequests === 1 ? 'requerimiento' : 'requerimientos'} en {requestRecurrence.length}{' '}
               {requestRecurrence.length === 1 ? 'categoría' : 'categorías'}
             </p>
           </div>
         </div>
 
-        {/* Two Executive Ranking Panels */}
+        {/* Two Non-Linear Executive Panels */}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          {/* Panel A: Port Activity Ranking */}
+          {/* Panel A: Bento Mosaic of Ports from Requirements Only */}
           <div className="rounded-2xl border border-[#e8e8ed] bg-white p-6 flex flex-col">
-            <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[#f0f0f5]">
+            <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#f0f0f5]">
               <div>
                 <h3 className="font-display text-[17px] font-semibold text-[#1d1d1f]">
-                  Actividad por puerto
+                  Puertos con mayor actividad
                 </h3>
                 <p className="mt-0.5 text-[12.5px] text-[#6e6e73]">
-                  Ordenado de mayor a menor volumen operativo
+                  Exclusivo de puertos mencionados en Requerimientos
                 </p>
               </div>
-
-              <div className="inline-flex items-center gap-3 text-[12px]">
-                {(
-                  [
-                    { id: 'total', label: 'Global' },
-                    { id: 'solicitudes', label: 'Solicitudes' },
-                    { id: 'buques', label: 'Buques' },
-                  ] as Array<{ id: PortMetricMode; label: string }>
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setPortMetricMode(tab.id)}
-                    className={`pb-1 font-medium border-b-2 transition-colors ${
-                      portMetricMode === tab.id
-                        ? 'border-[#0071e3] text-[#1d1d1f]'
-                        : 'border-transparent text-[#6e6e73] hover:text-[#1d1d1f]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+              <MapPin className="h-4 w-4 text-[#86868b] shrink-0 mt-1" />
             </div>
 
-            {sortedPortActivity.length === 0 ? (
-              <div className="py-12 text-center text-[13.5px] text-[#86868b]">
-                No hay registros de puertos para el periodo seleccionado.
+            {portActivity.length === 0 ? (
+              <div className="py-14 text-center text-[13.5px] text-[#86868b]">
+                No hay puertos registrados en Requerimientos para el periodo seleccionado.
               </div>
             ) : (
-              <div className="mt-4 divide-y divide-[#f2f2f7]">
-                {sortedPortActivity.map((row, idx) => {
-                  const barWidth = Math.max(6, Math.round((row.activeValue / maxPortValue) * 100));
-                  const isLeader = idx === 0 && row.puerto !== 'Por confirmar';
-                  return (
-                    <div key={row.puerto} className="py-3.5 first:pt-1 last:pb-0">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <div className="flex items-baseline gap-2.5 min-w-0">
-                          <span className="font-mono-num text-[11.5px] font-semibold text-[#86868b] w-5 shrink-0">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <div className="min-w-0">
-                            <span className="text-[14px] font-semibold text-[#1d1d1f]">
-                              {row.puerto}
+              <div className="mt-5 space-y-3.5">
+                {/* Featured #1 Leader Port Bento Card */}
+                {topPort && (
+                  <div className="rounded-2xl bg-[#0e2a44] p-5 text-white flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-sky-300">
+                        #1 Mayor volumen en requerimientos
+                      </p>
+                      <h4 className="mt-1 font-display text-[22px] font-semibold tracking-[-0.02em] truncate">
+                        {topPort.puerto}
+                      </h4>
+                      <p className="mt-1.5 text-[12.5px] text-white/80">
+                        Demanda principal: <strong className="font-semibold text-white">{topPort.topTipo}</strong>
+                      </p>
+                      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-white/75 tabular-nums">
+                        <span>
+                          Total: <strong className="font-semibold text-white">{topPort.solicitudes}</strong>
+                        </span>
+                        <span>
+                          En proceso: <strong className="font-semibold text-amber-300">{topPort.enProceso}</strong>
+                        </span>
+                        <span>
+                          Cerradas: <strong className="font-semibold text-emerald-300">{topPort.finalizados}</strong>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-center gap-1 shrink-0">
+                      <MiniRingGauge pct={topPort.pct} dark />
+                      <span className="text-[10.5px] text-white/65">del total</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Remaining Ports as Compact 2-Column Radial Cards */}
+                {secondaryPorts.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {secondaryPorts.map((row, idx) => (
+                      <div
+                        key={row.puerto}
+                        className="rounded-xl border border-[#e8e8ed] bg-[#fbfbfd] p-4 flex items-center justify-between gap-3 hover:border-[#d2d2d7] transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="font-mono-num text-[11px] font-semibold text-[#86868b]">
+                              #{idx + 2}
                             </span>
-                            {row.topTipo !== 'Sin solicitudes' && (
-                              <span className="ml-2 text-[11.5px] text-[#6e6e73]">
-                                · Mayor demanda: {row.topTipo}
-                              </span>
-                            )}
+                            <p className="text-[14px] font-semibold text-[#1d1d1f] truncate">
+                              {row.puerto}
+                            </p>
+                          </div>
+                          <p className="mt-0.5 text-[11.5px] text-[#6e6e73] truncate">
+                            {row.topTipo}
+                          </p>
+                          <div className="mt-2 flex items-center gap-3 text-[11.5px] text-[#6e6e73] tabular-nums">
+                            <span>
+                              <strong className="font-semibold text-[#1d1d1f]">{row.solicitudes}</strong> req.
+                            </span>
+                            <span className="text-[#b45309]">{row.enProceso} proc.</span>
+                            <span className="text-[#15803d]">{row.finalizados} cerr.</span>
                           </div>
                         </div>
 
-                        <div className="flex items-baseline gap-2.5 shrink-0 tabular-nums">
-                          <span className="font-mono-num text-[14px] font-semibold text-[#1d1d1f]">
-                            {row.activeValue}
-                          </span>
-                          <span className="font-mono-num text-[12px] text-[#6e6e73] w-9 text-right">
-                            {row.activePct}%
-                          </span>
-                        </div>
+                        <MiniRingGauge pct={row.pct} />
                       </div>
-
-                      <div className="mt-2 ml-7 flex items-center gap-3">
-                        <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#f0f0f5]">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              isLeader ? 'bg-[#0071e3]' : 'bg-[#1d1d1f]/70'
-                            }`}
-                            style={{ width: `${barWidth}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="mt-1.5 ml-7 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11.5px] text-[#6e6e73] tabular-nums">
-                        <span>Buques: <strong className="font-medium text-[#1d1d1f]">{row.buques}</strong></span>
-                        <span>Solicitudes: <strong className="font-medium text-[#1d1d1f]">{row.solicitudes}</strong></span>
-                        <span>Expedientes: <strong className="font-medium text-[#1d1d1f]">{row.expedientes}</strong></span>
-                      </div>
-                    </div>
-                  );
-                })}
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* Panel B: Recurring Request Types Ranking */}
+          {/* Panel B: Multi-Segment Interactive Donut + Category Tiles Grid */}
           <div className="rounded-2xl border border-[#e8e8ed] bg-white p-6 flex flex-col">
             <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#f0f0f5]">
               <div>
@@ -463,72 +560,134 @@ export function MetricsView({
                   Tipos de solicitud más recurrentes
                 </h3>
                 <p className="mt-0.5 text-[12.5px] text-[#6e6e73]">
-                  Frecuencia por categoría operativa, avance y puerto donde más se solicita
+                  Distribución proporcional por categoría y puerto principal
                 </p>
               </div>
               <Layers className="h-4 w-4 text-[#86868b] shrink-0 mt-1" />
             </div>
 
-            {requestRecurrence.length === 0 ? (
-              <div className="py-12 text-center text-[13.5px] text-[#86868b]">
+            {requestDonutSegments.length === 0 ? (
+              <div className="py-14 text-center text-[13.5px] text-[#86868b]">
                 No hay solicitudes registradas para el periodo seleccionado.
               </div>
             ) : (
-              <div className="mt-4 divide-y divide-[#f2f2f7]">
-                {requestRecurrence.map((row, idx) => {
-                  const barWidth = Math.max(8, Math.round((row.total / maxRequestValue) * 100));
-                  const isLeader = idx === 0;
-                  return (
-                    <div key={row.tipo} className="py-3.5 first:pt-1 last:pb-0">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <div className="flex items-baseline gap-2.5 min-w-0">
-                          <span className="font-mono-num text-[11.5px] font-semibold text-[#86868b] w-5 shrink-0">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <div className="min-w-0">
-                            <span className="text-[13.5px] font-semibold text-[#1d1d1f]">
-                              {row.tipo}
-                            </span>
-                            <span className="ml-2 text-[11.5px] text-[#6e6e73]">
-                              · Puerto top: {row.puertoPrincipal}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-baseline gap-2.5 shrink-0 tabular-nums">
-                          <span className="font-mono-num text-[14px] font-semibold text-[#1d1d1f]">
-                            {row.total}
-                          </span>
-                          <span className="font-mono-num text-[12px] text-[#6e6e73] w-9 text-right">
-                            {row.pct}%
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="mt-2 ml-7 flex items-center gap-3">
-                        <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#f0f0f5]">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              isLeader ? 'bg-[#0071e3]' : 'bg-[#6e6e73]/75'
-                            }`}
-                            style={{ width: `${barWidth}%` }}
+              <div className="mt-5 flex flex-col gap-5">
+                {/* Interactive Multi-Segment Donut + Active Readout */}
+                <div className="flex flex-col sm:flex-row items-center gap-6 rounded-2xl bg-[#fbfbfd] border border-[#f0f0f5] p-5">
+                  <div className="relative h-40 w-40 shrink-0">
+                    <svg viewBox="0 0 156 156" className="h-full w-full -rotate-90">
+                      <circle
+                        cx="78"
+                        cy="78"
+                        r={donutRadius}
+                        fill="none"
+                        stroke="#ececf1"
+                        strokeWidth="18"
+                      />
+                      {requestDonutSegments.map((seg) => {
+                        const isFocused = activeDonutFocus?.tipo === seg.tipo;
+                        return (
+                          <circle
+                            key={seg.tipo}
+                            cx="78"
+                            cy="78"
+                            r={donutRadius}
+                            fill="none"
+                            stroke={seg.color}
+                            strokeWidth={isFocused ? '21' : '17'}
+                            strokeDasharray={`${Math.max(2, seg.length - 1.5)} ${donutCirc}`}
+                            strokeDashoffset={-seg.offset}
+                            className="transition-all duration-200 cursor-pointer"
+                            onMouseEnter={() => setHoveredType(seg.tipo)}
+                            onClick={() => setHoveredType(seg.tipo)}
                           />
-                        </div>
-                      </div>
+                        );
+                      })}
+                    </svg>
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
+                      <span className="font-display text-[24px] font-semibold text-[#1d1d1f] tabular-nums leading-none">
+                        {activeDonutFocus?.pct ?? 0}%
+                      </span>
+                      <span className="mt-1 text-[10.5px] font-medium text-[#6e6e73] leading-tight line-clamp-2">
+                        {activeDonutFocus?.tipo}
+                      </span>
+                    </div>
+                  </div>
 
-                      <div className="mt-1.5 ml-7 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11.5px] text-[#6e6e73] tabular-nums">
-                        <span>
-                          En proceso:{' '}
-                          <strong className="font-medium text-[#b45309]">{row.enProceso}</strong>
+                  {activeDonutFocus && (
+                    <div className="flex-1 text-center sm:text-left">
+                      <div className="inline-flex items-center gap-2 text-[11.5px] font-medium uppercase tracking-wider text-[#6e6e73]">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{ backgroundColor: activeDonutFocus.color }}
+                        />
+                        Categoría seleccionada
+                      </div>
+                      <h4 className="mt-1 font-display text-[19px] font-semibold text-[#1d1d1f]">
+                        {activeDonutFocus.tipo}
+                      </h4>
+                      <p className="mt-1 text-[13px] text-[#6e6e73] tabular-nums">
+                        <strong className="font-semibold text-[#1d1d1f]">
+                          {activeDonutFocus.total}
+                        </strong>{' '}
+                        {activeDonutFocus.total === 1 ? 'solicitud registrada' : 'solicitudes registradas'} · Puerto principal:{' '}
+                        <strong className="font-medium text-[#1d1d1f]">
+                          {activeDonutFocus.puertoPrincipal}
+                        </strong>
+                      </p>
+                      <div className="mt-3 flex flex-wrap justify-center sm:justify-start gap-4 text-[12px] tabular-nums">
+                        <span className="text-[#b45309] font-medium">
+                          {activeDonutFocus.enProceso} en proceso
                         </span>
-                        <span>
-                          Finalizadas:{' '}
-                          <strong className="font-medium text-[#15803d]">{row.finalizados}</strong>
+                        <span className="text-[#15803d] font-medium">
+                          {activeDonutFocus.finalizados} finalizadas
                         </span>
                       </div>
                     </div>
-                  );
-                })}
+                  )}
+                </div>
+
+                {/* Compact 2-Column Category Tile Matrix */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {requestDonutSegments.map((seg) => {
+                    const isFocused = activeDonutFocus?.tipo === seg.tipo;
+                    return (
+                      <button
+                        key={seg.tipo}
+                        type="button"
+                        onMouseEnter={() => setHoveredType(seg.tipo)}
+                        onClick={() => setHoveredType(seg.tipo)}
+                        className={`text-left rounded-xl border p-3.5 transition-all flex items-center justify-between gap-3 ${
+                          isFocused
+                            ? 'border-[#0071e3]/50 bg-[#f0f7ff]/60'
+                            : 'border-[#e8e8ed] bg-white hover:border-[#d2d2d7]'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span
+                            className="mt-1.5 h-2.5 w-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: seg.color }}
+                          />
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-semibold text-[#1d1d1f] truncate">
+                              {seg.tipo}
+                            </p>
+                            <p className="mt-0.5 text-[11.5px] text-[#6e6e73] truncate">
+                              {seg.puertoPrincipal} · {seg.enProceso} proc. / {seg.finalizados} cerr.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0 tabular-nums">
+                          <p className="font-mono-num text-[14px] font-semibold text-[#1d1d1f]">
+                            {seg.total}
+                          </p>
+                          <p className="font-mono-num text-[11px] text-[#6e6e73]">{seg.pct}%</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -589,97 +748,112 @@ export function MetricsView({
           </div>
         </div>
 
-        {/* Chart 2: Tiempo Promedio de Respuesta (Line SVG) */}
+        {/* Chart 2: Tiempo Promedio de Respuesta (Line SVG — Live) */}
         <div className="rounded-2xl border border-[#e8e8ed] bg-white p-6 flex flex-col justify-between">
           <div>
             <h2 className="font-display text-[16px] font-semibold text-[#1d1d1f]">
               Tiempo promedio de respuesta
             </h2>
             <p className="mt-0.5 text-[12.5px] text-[#6e6e73]">
-              Horas promedio de cierre por mes (Jul–Dic)
+              Horas promedio de cierre por mes (últimos 6 meses)
             </p>
           </div>
 
-          <div className="mt-6">
-            <svg viewBox="0 0 300 150" className="w-full h-40 overflow-visible">
-              {[0, 2, 4, 6].map((h) => {
-                const y = 125 - (h / 6) * 105;
-                return (
-                  <g key={h}>
-                    <line x1="26" y1={y} x2="290" y2={y} stroke="#f0f0f5" strokeWidth="1" />
-                    <text x="18" y={y + 3} textAnchor="end" className="fill-[#86868b] text-[9px] font-mono">
-                      {h}h
-                    </text>
-                  </g>
-                );
-              })}
-              <polyline
-                fill="none"
-                stroke="#0071e3"
-                strokeWidth="2.5"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                points={responseSeries
-                  .map((p, idx) => {
+          {hasResponseData ? (
+            <>
+              <div className="mt-6">
+                <svg viewBox="0 0 300 150" className="w-full h-40 overflow-visible">
+                  {[0, Math.round(maxResponseHours / 3), Math.round((maxResponseHours * 2) / 3), maxResponseHours].map((h) => {
+                    const y = 125 - (h / maxResponseHours) * 105;
+                    return (
+                      <g key={h}>
+                        <line x1="26" y1={y} x2="290" y2={y} stroke="#f0f0f5" strokeWidth="1" />
+                        <text x="18" y={y + 3} textAnchor="end" className="fill-[#86868b] text-[9px] font-mono">
+                          {h}h
+                        </text>
+                      </g>
+                    );
+                  })}
+                  <polyline
+                    fill="none"
+                    stroke="#0071e3"
+                    strokeWidth="2.5"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    points={responseSeries
+                      .map((p, idx) => {
+                        const x = 40 + idx * 48;
+                        const y = 125 - (p.hours / maxResponseHours) * 105;
+                        return `${x},${y}`;
+                      })
+                      .join(' ')}
+                  />
+                  {responseSeries.map((p, idx) => {
                     const x = 40 + idx * 48;
-                    const y = 125 - (p.hours / 6) * 105;
-                    return `${x},${y}`;
-                  })
-                  .join(' ')}
-              />
-              {responseSeries.map((p, idx) => {
-                const x = 40 + idx * 48;
-                const y = 125 - (p.hours / 6) * 105;
-                return (
-                  <g key={p.month}>
-                    <circle cx={x} cy={y} r="4" fill="#ffffff" stroke="#0071e3" strokeWidth="2.5" />
-                    <text x={x} y={y - 10} textAnchor="middle" className="fill-[#1d1d1f] text-[9.5px] font-mono">
-                      {p.hours}h
-                    </text>
-                    <text x={x} y="144" textAnchor="middle" className="fill-[#86868b] text-[10px]">
-                      {p.month}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-
-          <p className="mt-2 text-[12.5px] text-[#15803d] font-medium">
-            Mejora sostenida: -48% en tiempo de cierre respecto a julio.
-          </p>
+                    const y = 125 - (p.hours / maxResponseHours) * 105;
+                    return (
+                      <g key={p.ym}>
+                        <circle cx={x} cy={y} r="4" fill="#ffffff" stroke="#0071e3" strokeWidth="2.5" />
+                        {p.count > 0 && (
+                          <text x={x} y={y - 10} textAnchor="middle" className="fill-[#1d1d1f] text-[9.5px] font-mono">
+                            {p.hours}h
+                          </text>
+                        )}
+                        <text x={x} y="144" textAnchor="middle" className="fill-[#86868b] text-[10px]">
+                          {p.month}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+              <p className="mt-2 text-[12.5px] text-[#6e6e73]">
+                Calculado automáticamente sobre solicitudes finalizadas en el Registro General.
+              </p>
+            </>
+          ) : (
+            <div className="my-10 text-center text-[13px] text-[#86868b]">
+              Sin solicitudes finalizadas en los últimos 6 meses.
+            </div>
+          )}
         </div>
 
-        {/* Chart 3: Volumen de Buques Arribados (Grouped Bars) */}
+        {/* Chart 3: Volumen de Buques Arribados (Grouped Bars — Live) */}
         <div className="rounded-2xl border border-[#e8e8ed] bg-white p-6 flex flex-col justify-between">
           <div>
             <h2 className="font-display text-[16px] font-semibold text-[#1d1d1f]">
               Volumen de buques arribados
             </h2>
             <p className="mt-0.5 text-[12.5px] text-[#6e6e73]">
-              Comparativa Charter Agent vs Husbandry (Jul–Dic)
+              Comparativa Charter Agent vs Husbandry (últimos 6 meses)
             </p>
           </div>
 
-          <div className="mt-6 flex items-end justify-between gap-2 h-40 pt-4">
-            {vesselVolume.map((row) => (
-              <div key={row.month} className="flex flex-1 flex-col items-center gap-1.5 h-full justify-end">
-                <div className="flex items-end gap-1 h-full w-full justify-center">
-                  <div
-                    title={`Charter ${row.month}: ${row.charter}`}
-                    className="w-3 rounded-t bg-[#1d1d1f]"
-                    style={{ height: `${Math.round((row.charter / maxVol) * 100)}%` }}
-                  />
-                  <div
-                    title={`Husbandry ${row.month}: ${row.husbandry}`}
-                    className="w-3 rounded-t bg-[#0071e3]"
-                    style={{ height: `${Math.round((row.husbandry / maxVol) * 100)}%` }}
-                  />
+          {hasVesselVolumeData ? (
+            <div className="mt-6 flex items-end justify-between gap-2 h-40 pt-4">
+              {vesselVolume.map((row) => (
+                <div key={row.ym} className="flex flex-1 flex-col items-center gap-1.5 h-full justify-end">
+                  <div className="flex items-end gap-1 h-full w-full justify-center">
+                    <div
+                      title={`Charter ${row.month}: ${row.charter}`}
+                      className="w-3 rounded-t bg-[#1d1d1f]"
+                      style={{ height: row.charter > 0 ? `${Math.max(8, Math.round((row.charter / maxVol) * 100))}%` : '2px' }}
+                    />
+                    <div
+                      title={`Husbandry ${row.month}: ${row.husbandry}`}
+                      className="w-3 rounded-t bg-[#0071e3]"
+                      style={{ height: row.husbandry > 0 ? `${Math.max(8, Math.round((row.husbandry / maxVol) * 100))}%` : '2px' }}
+                    />
+                  </div>
+                  <span className="text-[11px] text-[#86868b]">{row.month}</span>
                 </div>
-                <span className="text-[11px] text-[#86868b]">{row.month}</span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <div className="my-10 text-center text-[13px] text-[#86868b]">
+              Sin arribos registrados en los últimos 6 meses.
+            </div>
+          )}
 
           <div className="mt-4 flex items-center gap-5 border-t border-[#e8e8ed] pt-3 text-[12px] text-[#6e6e73]">
             <span className="inline-flex items-center gap-1.5">

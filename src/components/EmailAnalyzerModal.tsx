@@ -22,61 +22,6 @@ interface EmailAnalyzerModalProps {
   onRegisterRequirement: (req: Requirement) => void;
 }
 
-const SAMPLE_THREAD_EMAIL = `From: ops@atlanticshipping.com
-Sent: Wed, 02 Dec 2026 14:20:00 -0600
-Subject: RE: Crew Change Request - MV ATLANTIC LARCH / Manzanillo
-
-Hi ISS Mexico Team,
-In addition to the updated crew change below, please also arrange a dentist appointment for our Chief Cook upon arrival and coordinate launch delivery for 1 spare parts parcel (AWB 176-88451234).
-
-Best regards,
-Marine Operations
-
------Original Message-----
-From: crewing@atlanticshipping.com
-Sent: Wed, 02 Dec 2026 10:15:00 -0600
-Subject: RE: Crew Change Request - MV ATLANTIC LARCH / Manzanillo
-
-Good morning Team,
-Update: ETA is now revised to 06 Dec 14:00 LT and crew count changed to 5 sign-on and 2 sign-off (one off-signer was cancelled).
-Please update hotel reservations accordingly.
-
-Best regards,
-Crewing Operations
-
------Original Message-----
-From: crewing@atlanticshipping.com
-Sent: Tue, 01 Dec 2026 09:10:00 -0600
-Subject: Crew Change Request - MV ATLANTIC LARCH / Manzanillo
-
-Good morning ISS Mexico Team,
-Kindly assist with crew change at Manzanillo for MV ATLANTIC LARCH arriving 04 Dec.
-We have 4 sign-on and 3 sign-off crew members requiring INM clearance, airport transfer from ZLO and hotel overnight.
-
-Best regards,
-Crewing Operations`;
-
-const SAMPLE_CREW_EMAIL = `From: crewing@pacificlines.com
-Subject: Crew Change Request - MV ATLANTIC LARCH / Manzanillo
-Date: 02 Dec 2026 09:10
-
-Good morning ISS Mexico Team,
-Kindly assist with crew change at Manzanillo for MV ATLANTIC LARCH arriving 04 Dec.
-We have 5 sign-on and 4 sign-off crew members requiring INM clearance, airport transfer from ZLO and hotel overnight.
-
-Best regards,
-Crewing Operations`;
-
-const SAMPLE_PDA_EMAIL = `From: ops@vitolshipping.com
-Subject: Urgent PDA Request - MT STENA IMPERATIVE at Pajaritos
-Date: 02 Dec 2026 09:35
-
-Dear ISS Team,
-Please provide your best proforma disbursement account (PDA) for MT STENA IMPERATIVE discharging 40,000 MT ULSD at Pajaritos terminal. Kindly advise expected berth prospects and any current draft restrictions.
-
-Thanks and regards,
-Chartering Desk`;
-
 export function EmailAnalyzerModal({
   open,
   authorName,
@@ -201,11 +146,6 @@ export function EmailAnalyzerModal({
     resetOverrides();
   };
 
-  const handleLoadSample = (sample: string) => {
-    handleTextChange(sample);
-    setShowFullTimeline(false);
-  };
-
   const handleAnalyzeWithAi = async () => {
     if (!rawEmail.trim() || isAnalyzingAi) return;
     await runAiAnalysis(rawEmail, true);
@@ -283,31 +223,6 @@ export function EmailAnalyzerModal({
             >
               Correo o cadena de correos recibida
             </label>
-            <div className="flex flex-wrap items-center gap-3 text-[12px]">
-              <button
-                type="button"
-                onClick={() => handleLoadSample(SAMPLE_THREAD_EMAIL)}
-                className="font-medium text-[#0071e3] hover:underline"
-              >
-                Ejemplo cadena (3 correos)
-              </button>
-              <span className="text-[#d2d2d7]">·</span>
-              <button
-                type="button"
-                onClick={() => handleLoadSample(SAMPLE_CREW_EMAIL)}
-                className="font-medium text-[#0071e3] hover:underline"
-              >
-                Ejemplo Crew Change
-              </button>
-              <span className="text-[#d2d2d7]">·</span>
-              <button
-                type="button"
-                onClick={() => handleLoadSample(SAMPLE_PDA_EMAIL)}
-                className="font-medium text-[#0071e3] hover:underline"
-              >
-                Ejemplo PDA
-              </button>
-            </div>
           </div>
 
           <textarea
