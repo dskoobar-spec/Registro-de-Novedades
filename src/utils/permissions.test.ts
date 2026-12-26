@@ -8,12 +8,15 @@ test('admin role has full editing permissions including site content, photos, us
   assert.equal(p.canEditSiteContent, true);
   assert.equal(p.canManageUsers, true);
   assert.equal(p.canEditBitacora, true);
+  assert.equal(p.canCreateVessel, true);
   assert.equal(p.canAnalyzeEmail, true);
+  assert.equal(p.canEditExistingRecords, true);
+  assert.equal(p.canDeleteRecords, true);
   assert.equal(p.canEditFinance, true);
   assert.equal(p.canManageVehicles, true);
 });
 
-test('user role can fill bitacoras, paste/analyze emails, and log trips/fuel, but cannot edit site CMS or finance', () => {
+test('user role can add vessels, bitacoras, emails, observations, and trips/fuel, but cannot edit existing records, delete, or edit site CMS/finance', () => {
   const p = getRolePermissions('user');
   assert.equal(p.isReadOnly, false);
   assert.equal(p.canEditBitacora, true);
@@ -21,6 +24,8 @@ test('user role can fill bitacoras, paste/analyze emails, and log trips/fuel, bu
   assert.equal(p.canAnalyzeEmail, true);
   assert.equal(p.canManageRequirements, true);
   assert.equal(p.canLogTripsAndFuel, true);
+  assert.equal(p.canEditExistingRecords, false);
+  assert.equal(p.canDeleteRecords, false);
   assert.equal(p.canEditSiteContent, false);
   assert.equal(p.canManageUsers, false);
   assert.equal(p.canEditFinance, false);
@@ -38,5 +43,7 @@ test('public role is strictly read-only across all capabilities', () => {
   assert.equal(p.canAnalyzeEmail, false);
   assert.equal(p.canLogTripsAndFuel, false);
   assert.equal(p.canManageVehicles, false);
+  assert.equal(p.canEditExistingRecords, false);
+  assert.equal(p.canDeleteRecords, false);
   assert.equal(p.canEditFinance, false);
 });

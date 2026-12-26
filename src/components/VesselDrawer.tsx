@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Anchor, FileText, Clock, PlusCircle, ArrowUpRight, Check } from 'lucide-react';
+import { X, Anchor, FileText, Clock, PlusCircle, ArrowUpRight, Check, MessageSquarePlus } from 'lucide-react';
 import type { Requirement, Vessel, VesselStatus } from '../types/iss.ts';
 import type { RolePermissions } from '../utils/permissions.ts';
 import { VESSEL_STAGES, calculateCharterTimings, formatBitacoraStamp } from '../utils/maritime.ts';
@@ -83,10 +83,26 @@ export function VesselDrawer({
     .filter(Boolean)
     .reverse();
 
+  const canUpdateThisVessel =
+    permissions.canEditBitacora &&
+    (vessel.estatus !== 'Zarpó' || permissions.canEditExistingRecords);
+
+  const buildAuthorTag = () =>
+    permissions.role === 'user' && activeOperatorName
+      ? `(${activeOperatorName}) `
+      : permissions.role === 'admin'
+        ? '(Admin) '
+        : '';
+
+  const appendBitacoraLine = (baseBitacora: string, entryText: string): string => {
+    const stamp = formatBitacoraStamp(new Date());
+    const line = `${stamp} ${buildAuthorTag()}${entryText}`;
+    return baseBitacora.trim() ? `${baseBitacora}\n${line}` : line;
+  };
+
   const handleSaveChanges = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!permissions.canEditBitacora) return;
-    const stamp = formatBitacoraStamp(new Date());
+    if (!canUpdateThisVessel) return;
     const changes: string[] = [];
 
     if (estatus !== vessel.estatus) changes.push(`Estatus cambiado a ${estatus}`);
@@ -97,16 +113,9 @@ export function VesselDrawer({
     if (anticipo !== vessel.anticipo) changes.push(`Anticipo: ${anticipo}`);
     if (notaBitacora.trim()) changes.push(notaBitacora.trim());
 
-    const authorTag =
-      permissions.role === 'user' && activeOperatorName
-        ? `(${activeOperatorName}) `
-        : permissions.role === 'admin'
-          ? '(Admin) '
-          : '';
-
     const appended =
       changes.length > 0
-        ? [vessel.bitacora.trim(), `${stamp} ${authorTag}${changes.join(' · ')}`].filter(Boolean).join('\n')
+        ? appendBitacoraLine(vessel.bitacora, changes.join(' · '))
         : vessel.bitacora;
 
     onUpdateVessel({
@@ -119,6 +128,20 @@ export function VesselDrawer({
       anticipo: anticipo.trim(),
       sistemaActualizado,
       bitacora: appended,
+    });
+    setNotaBitacora('');
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 2400);
+  };
+
+  const handleQuickAppendNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canUpdateThisVessel) return;
+    const text = notaBitacora.trim();
+    if (!text) return;
+    onUpdateVessel({
+      ...vessel,
+      bitacora: appendBitacoraLine(vessel.bitacora, text),
     });
     setNotaBitacora('');
     setSavedNotice(true);
@@ -298,8 +321,8 @@ export function VesselDrawer({
                 </dl>
               </div>
 
-              {/* Inline Operational Update Form (Admin & Operational User) or Read-Only Summary (Public) */}
-              {permissions.canEditBitacora ? (
+              {/* Inline Operational Update Form (Admin & Operational User) or Read-Only Summary */}
+              {canUpdateThisVessel ? (
                 <form onSubmit={handleSaveChanges} className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#6e6e73]">
@@ -470,7 +493,42 @@ export function VesselDrawer({
           )}
 
           {tab === 'bitacora' && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {canUpdateThisVessel && (
+                <form
+                  onSubmit={handleQuickAppendNote}
+                  className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] p-4 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-[#1d1d1f]">
+                      Agregar observación a la bitácora
+                    </span>
+                    {savedNotice && (
+                      <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[#15803d]">
+                        <Check className="h-3.5 w-3.5" /> Registrada
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={notaBitacora}
+                      onChange={(e) => setNotaBitacora(e.target.value)}
+                      placeholder="Ej. Remolcadores confirmados, atraque programado 14:00..."
+                      className="flex-1 rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13.5px] text-[#1d1d1f]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!notaBitacora.trim()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#0071e3] px-3.5 py-2 text-[12.5px] font-medium text-white whitespace-nowrap shrink-0 hover:bg-[#0077ed] disabled:opacity-45"
+                    >
+                      <MessageSquarePlus className="h-3.5 w-3.5" />
+                      Añadir
+                    </button>
+                  </div>
+                </form>
+              )}
+
               <div className="flex items-center justify-between">
                 <h3 className="text-[13px] font-semibold text-[#1d1d1f]">
                   Historial cronológico de eventos

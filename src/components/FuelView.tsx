@@ -18,6 +18,7 @@ interface FuelViewProps {
   fills: FuelFill[];
   canLogTripsAndFuel: boolean;
   canManageVehicles: boolean;
+  canEditExistingRecords: boolean;
   activeOperatorName?: string;
   onSaveVehicle: (vehicle: FleetVehicle, isEdit: boolean) => void;
   onSaveTrip: (trip: VehicleTrip, isEdit: boolean) => void;
@@ -30,6 +31,7 @@ export function FuelView({
   fills,
   canLogTripsAndFuel,
   canManageVehicles,
+  canEditExistingRecords,
   activeOperatorName,
   onSaveVehicle,
   onSaveTrip,
@@ -168,6 +170,7 @@ export function FuelView({
   };
 
   const openEditTrip = (t: VehicleTrip) => {
+    if (!canEditExistingRecords) return;
     setEditingTrip(t);
     setTVehId(t.vehicleId);
     setTInicio(t.inicio);
@@ -224,6 +227,7 @@ export function FuelView({
   };
 
   const openEditFill = (f: FuelFill) => {
+    if (!canEditExistingRecords) return;
     setEditingFill(f);
     setFVehId(f.vehicleId);
     setFFecha(f.fecha);
@@ -461,7 +465,7 @@ export function FuelView({
                 <th className="px-5 py-3.5">Ruta y motivo</th>
                 <th className="px-5 py-3.5 text-right">Odómetro</th>
                 <th className="px-5 py-3.5 text-right">Distancia</th>
-                {canLogTripsAndFuel && <th className="px-5 py-3.5 text-right">Acción</th>}
+                {canEditExistingRecords && <th className="px-5 py-3.5 text-right">Acción</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e8e8ed]">
@@ -488,7 +492,7 @@ export function FuelView({
                     <td className="px-5 py-3.5 text-right font-mono-num font-semibold text-[#1d1d1f]">
                       {trip.km} km
                     </td>
-                    {canLogTripsAndFuel && (
+                    {canEditExistingRecords && (
                       <td className="px-5 py-3.5 text-right">
                         <button
                           type="button"
@@ -504,7 +508,7 @@ export function FuelView({
               })}
               {report.filteredTrips.length === 0 && (
                 <tr>
-                  <td colSpan={canLogTripsAndFuel ? 7 : 6} className="px-5 py-10 text-center text-[#6e6e73]">
+                  <td colSpan={canEditExistingRecords ? 7 : 6} className="px-5 py-10 text-center text-[#6e6e73]">
                     No hay usos registrados en este periodo.
                   </td>
                 </tr>
@@ -524,7 +528,7 @@ export function FuelView({
                 <th className="px-5 py-3.5 text-right">Litros</th>
                 <th className="px-5 py-3.5 text-right">Precio / L</th>
                 <th className="px-5 py-3.5 text-right">Importe</th>
-                {canLogTripsAndFuel && <th className="px-5 py-3.5 text-right">Acción</th>}
+                {canEditExistingRecords && <th className="px-5 py-3.5 text-right">Acción</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e8e8ed]">
@@ -558,7 +562,7 @@ export function FuelView({
                     <td className="px-5 py-3.5 text-right font-mono-num font-semibold text-[#1d1d1f]">
                       {fill.moneda} ${fill.importe.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
                     </td>
-                    {canLogTripsAndFuel && (
+                    {canEditExistingRecords && (
                       <td className="px-5 py-3.5 text-right">
                         <button
                           type="button"
@@ -574,7 +578,7 @@ export function FuelView({
               })}
               {report.filteredFills.length === 0 && (
                 <tr>
-                  <td colSpan={canLogTripsAndFuel ? 8 : 7} className="px-5 py-10 text-center text-[#6e6e73]">
+                  <td colSpan={canEditExistingRecords ? 8 : 7} className="px-5 py-10 text-center text-[#6e6e73]">
                     No hay recargas de combustible registradas en este periodo.
                   </td>
                 </tr>

@@ -219,7 +219,7 @@ export function RequirementDetailDrawer({
                 </button>
               )}
 
-              {canManageRequirements && (
+              {canManageRequirements && (!isClosed || canEditDetails) && (
                 <button
                   type="button"
                   onClick={() => onToggleStatus(requirement)}

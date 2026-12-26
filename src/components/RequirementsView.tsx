@@ -145,7 +145,9 @@ export function RequirementsView({
     const min = String(now.getMinutes()).padStart(2, '0');
     const authorPrefix = activeOperatorName ? `(${activeOperatorName}) ` : '';
     const line = `[${dd}-${mm}-${yyyy} ${hh}:${min}] ${authorPrefix}${text}`;
-    const updatedObs = [req.observaciones.trim(), line].filter(Boolean).join('\n');
+    const updatedObs = req.observaciones.trim()
+      ? `${req.observaciones}\n${line}`
+      : line;
     onUpdateRequirement({ ...req, observaciones: updatedObs });
   };
 
@@ -164,7 +166,7 @@ export function RequirementsView({
         fechaFin: `${yyyy}-${mm}-${dd} ${hh}:${min}`,
         tiempoRespuesta: formatResponseDuration(req.fecha, now),
       });
-    } else {
+    } else if (canEditDetails) {
       onUpdateRequirement({
         ...req,
         estatus: 'EN PROCESO',
@@ -644,7 +646,7 @@ export function RequirementsView({
                               Editar
                             </button>
                           )}
-                          {canManageRequirements && (
+                          {canManageRequirements && (!isClosed || canEditDetails) && (
                             <button
                               type="button"
                               onClick={() => handleToggleStatus(req)}
@@ -752,7 +754,7 @@ export function RequirementsView({
                         Editar
                       </button>
                     )}
-                    {canManageRequirements && (
+                    {canManageRequirements && (!isClosed || canEditDetails) && (
                       <button
                         type="button"
                         onClick={() => handleToggleStatus(req)}

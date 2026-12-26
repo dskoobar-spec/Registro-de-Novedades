@@ -14,6 +14,8 @@ export interface RolePermissions {
   canAnalyzeEmail: boolean;
   canLogTripsAndFuel: boolean;
   canManageVehicles: boolean;
+  canEditExistingRecords: boolean;
+  canDeleteRecords: boolean;
   canEditFinance: boolean;
   canResetDemo: boolean;
 }
@@ -24,7 +26,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
       role: 'admin',
       label: 'Administrador',
       shortLabel: 'Admin',
-      description: 'Edición total de textos, fotos, usuarios, bitácoras, correos, flota y finanzas.',
+      description: 'Edición total de textos, fotos, usuarios, bitácoras, correos, flota, finanzas y Google Sheets.',
       isReadOnly: false,
       canEditSiteContent: true,
       canManageUsers: true,
@@ -34,6 +36,8 @@ export function getRolePermissions(role: UserRole): RolePermissions {
       canAnalyzeEmail: true,
       canLogTripsAndFuel: true,
       canManageVehicles: true,
+      canEditExistingRecords: true,
+      canDeleteRecords: true,
       canEditFinance: true,
       canResetDemo: true,
     };
@@ -44,7 +48,7 @@ export function getRolePermissions(role: UserRole): RolePermissions {
       role: 'user',
       label: 'Usuario Operativo',
       shortLabel: 'Usuario',
-      description: 'Captura y actualiza bitácoras de buques, pega correos marítimos y registra recorridos.',
+      description: 'Agrega correos, observaciones, buques de control marítimo, bitácoras y recorridos sin eliminar registros ni acceder a Google Sheets.',
       isReadOnly: false,
       canEditSiteContent: false,
       canManageUsers: false,
@@ -54,6 +58,8 @@ export function getRolePermissions(role: UserRole): RolePermissions {
       canAnalyzeEmail: true,
       canLogTripsAndFuel: true,
       canManageVehicles: false,
+      canEditExistingRecords: false,
+      canDeleteRecords: false,
       canEditFinance: false,
       canResetDemo: false,
     };
@@ -73,6 +79,8 @@ export function getRolePermissions(role: UserRole): RolePermissions {
     canAnalyzeEmail: false,
     canLogTripsAndFuel: false,
     canManageVehicles: false,
+    canEditExistingRecords: false,
+    canDeleteRecords: false,
     canEditFinance: false,
     canResetDemo: false,
   };

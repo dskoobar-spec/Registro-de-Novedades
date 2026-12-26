@@ -12,6 +12,7 @@ import {
   RefreshCw,
   FileSpreadsheet,
   UploadCloud,
+  Plus,
 } from 'lucide-react';
 import type {
   AgencyDivision,
@@ -49,6 +50,7 @@ interface HomeViewProps {
   onSelectVessel: (vessel: Vessel) => void;
   onOpenAdminStudio: (tab: 'textos' | 'fotos' | 'usuarios' | 'sheets') => void;
   onOpenEmailAnalyzer: () => void;
+  onOpenNewVessel: () => void;
   onOpenShareRequirements: () => void;
   onSyncSheets: (overrideUrl?: string) => void;
   onPushPendingToSheets: () => void;
@@ -73,6 +75,7 @@ export function HomeView({
   onSelectVessel,
   onOpenAdminStudio,
   onOpenEmailAnalyzer,
+  onOpenNewVessel,
   onOpenShareRequirements,
   onSyncSheets,
   onPushPendingToSheets,
@@ -202,7 +205,7 @@ export function HomeView({
                 <span className="ml-1.5 text-[#6e6e73]">(Actualizado {lastLiveRefreshAt})</span>
               ) : null}
             </span>
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="flex flex-wrap items-center gap-3.5">
               <button
                 type="button"
                 onClick={onRefreshLive}
@@ -212,6 +215,15 @@ export function HomeView({
                 <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingLive ? 'animate-spin' : ''}`} />
                 {isRefreshingLive ? 'Actualizando…' : 'Actualizar'}
               </button>
+              {permissions.canCreateVessel && (
+                <button
+                  type="button"
+                  onClick={onOpenNewVessel}
+                  className="inline-flex items-center gap-1.5 font-medium text-[#1d1d1f] hover:text-[#0071e3]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Agregar barco
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenEmailAnalyzer}
@@ -453,6 +465,17 @@ export function HomeView({
                   Ventana 36 h ({vesselsWithAlertCount})
                 </button>
               </div>
+
+              {permissions.canCreateVessel && (
+                <button
+                  type="button"
+                  onClick={onOpenNewVessel}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0071e3] px-3.5 py-1.5 text-[12.5px] font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#0077ed]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Agregar barco
+                </button>
+              )}
 
               <button
                 type="button"

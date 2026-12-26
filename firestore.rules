@@ -435,11 +435,11 @@ service cloud.firestore {
             existing().estatus != 'Zarpó'
             && incoming().keys().hasAny(['operatorAccessKey'])
             && hasActiveOperatorKey(incoming().operatorAccessKey)
+            && incoming().bitacora.size() >= existing().bitacora.size()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'division', 'buque', 'puerto', 'terminal', 'estatus',
-              'operacion', 'cantidad', 'eta', 'etb', 'etd', 'job', 'daDesk',
-              'anticipo', 'imo', 'grt', 'loa', 'beam', 'sistemaActualizado',
-              'bitacora', 'pendingSheetsSync', 'operatorAccessKey', 'updatedBy', 'updatedAt'
+              'estatus', 'eta', 'etb', 'etd', 'job', 'anticipo',
+              'sistemaActualizado', 'bitacora', 'pendingSheetsSync',
+              'operatorAccessKey', 'updatedBy', 'updatedAt'
             ])
           )
         );
@@ -463,14 +463,22 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            existing().estatus != 'FINALIZADO'
-            && incoming().keys().hasAny(['operatorAccessKey'])
+            incoming().keys().hasAny(['operatorAccessKey'])
             && hasActiveOperatorKey(incoming().operatorAccessKey)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'tipo', 'buque', 'puerto', 'asunto', 'requerimiento',
-              'observaciones', 'estatus', 'fechaFin', 'tiempoRespuesta',
-              'pendingSheetsSync', 'operatorAccessKey', 'updatedBy', 'updatedAt'
-            ])
+            && incoming().observaciones.size() >= existing().observaciones.size()
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'observaciones', 'pendingSheetsSync', 'operatorAccessKey', 'updatedBy', 'updatedAt'
+              ])
+              || (
+                existing().estatus == 'EN PROCESO'
+                && incoming().estatus == 'FINALIZADO'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'observaciones', 'estatus', 'fechaFin', 'tiempoRespuesta',
+                  'pendingSheetsSync', 'operatorAccessKey', 'updatedBy', 'updatedAt'
+                ])
+              )
+            )
           )
         );
       allow delete: if isValidId(reqId) && isAdmin();
@@ -525,21 +533,11 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId))
         && isAuthorizedOperationalWrite();
       allow update: if isValidId(tripId)
+        && isAdmin()
         && isValidVehicleTrip(incoming())
         && incoming().id == existing().id
         && incoming().workspaceId == existing().workspaceId
-        && incoming().vehicleId == existing().vehicleId
-        && (
-          isAdmin()
-          || (
-            incoming().keys().hasAny(['operatorAccessKey'])
-            && hasActiveOperatorKey(incoming().operatorAccessKey)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'inicio', 'fin', 'conductor', 'odoInicio', 'odoFin', 'km',
-              'motivo', 'ruta', 'observaciones', 'operatorAccessKey', 'updatedAt'
-            ])
-          )
-        );
+        && incoming().vehicleId == existing().vehicleId;
       allow delete: if isValidId(tripId) && isAdmin();
     }
 
@@ -553,21 +551,11 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId))
         && isAuthorizedOperationalWrite();
       allow update: if isValidId(fillId)
+        && isAdmin()
         && isValidFuelFill(incoming())
         && incoming().id == existing().id
         && incoming().workspaceId == existing().workspaceId
-        && incoming().vehicleId == existing().vehicleId
-        && (
-          isAdmin()
-          || (
-            incoming().keys().hasAny(['operatorAccessKey'])
-            && hasActiveOperatorKey(incoming().operatorAccessKey)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'fecha', 'odometro', 'litros', 'importe', 'moneda', 'estacion',
-              'ticket', 'conductor', 'observaciones', 'operatorAccessKey', 'updatedAt'
-            ])
-          )
-        );
+        && incoming().vehicleId == existing().vehicleId;
       allow delete: if isValidId(fillId) && isAdmin();
     }
   }

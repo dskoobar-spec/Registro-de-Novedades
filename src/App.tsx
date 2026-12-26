@@ -167,6 +167,7 @@ export default function App() {
   const [adminStudioTab, setAdminStudioTab] = useState<AdminStudioTab>('textos');
   const [homeShareOpen, setHomeShareOpen] = useState(false);
   const [reqInitialSearch, setReqInitialSearch] = useState('');
+  const [openFleetCreateModal, setOpenFleetCreateModal] = useState(false);
   const [financePrefillVessel, setFinancePrefillVessel] = useState<Vessel | null>(null);
   const [isSyncingSheets, setIsSyncingSheets] = useState(false);
   const [isRefreshingLive, setIsRefreshingLive] = useState(false);
@@ -1097,6 +1098,7 @@ export default function App() {
 
   const handleSaveTrip = (trip: VehicleTrip, isEdit: boolean) => {
     if (!permissions.canLogTripsAndFuel) return;
+    if (isEdit && (!isAdminAccount || !permissions.canEditExistingRecords)) return;
     const actor = getWriteActor(false);
     setState((prev) => ({
       ...prev,
@@ -1112,6 +1114,7 @@ export default function App() {
 
   const handleSaveFill = (fill: FuelFill, isEdit: boolean) => {
     if (!permissions.canLogTripsAndFuel) return;
+    if (isEdit && (!isAdminAccount || !permissions.canEditExistingRecords)) return;
     const actor = getWriteActor(false);
     setState((prev) => ({
       ...prev,
@@ -1251,6 +1254,11 @@ export default function App() {
             onOpenEmailAnalyzer={() => {
               if (permissions.canAnalyzeEmail) setEmailModalOpen(true);
             }}
+            onOpenNewVessel={() => {
+              if (!permissions.canCreateVessel) return;
+              setOpenFleetCreateModal(true);
+              handleNavigate('operaciones');
+            }}
             onOpenShareRequirements={() => setHomeShareOpen(true)}
             onSyncSheets={(overrideUrl) =>
               void handleSyncFromSheets(overrideUrl ? { spreadsheetUrl: overrideUrl } : undefined)
@@ -1265,6 +1273,9 @@ export default function App() {
             vessels={state.vessels}
             activeDivision={activeDivision}
             canCreateVessel={permissions.canCreateVessel}
+            activeOperatorName={activeOperatorName}
+            initialCreateOpen={openFleetCreateModal}
+            onConsumeInitialCreate={() => setOpenFleetCreateModal(false)}
             onChangeDivision={setActiveDivision}
             onSelectVessel={(v) => setSelectedVesselId(v.id)}
             onAddVessel={handleAddVessel}
@@ -1306,6 +1317,7 @@ export default function App() {
             fills={state.fuelFills}
             canLogTripsAndFuel={permissions.canLogTripsAndFuel}
             canManageVehicles={isAdminAccount && permissions.canManageVehicles}
+            canEditExistingRecords={isAdminAccount && permissions.canEditExistingRecords}
             activeOperatorName={activeOperatorName}
             onSaveVehicle={handleSaveVehicle}
             onSaveTrip={handleSaveTrip}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Search, X } from 'lucide-react';
 import type { AgencyDivision, Vessel, VesselStatus } from '../types/iss.ts';
 import { VESSEL_STAGES, formatBitacoraStamp, getVesselStatusColor } from '../utils/maritime.ts';
@@ -9,6 +9,9 @@ interface FleetViewProps {
   vessels: Vessel[];
   activeDivision: AgencyDivision;
   canCreateVessel: boolean;
+  activeOperatorName?: string;
+  initialCreateOpen?: boolean;
+  onConsumeInitialCreate?: () => void;
   onChangeDivision: (division: AgencyDivision) => void;
   onSelectVessel: (vessel: Vessel) => void;
   onAddVessel: (vessel: Vessel) => void;
@@ -18,6 +21,9 @@ export function FleetView({
   vessels,
   activeDivision,
   canCreateVessel,
+  activeOperatorName,
+  initialCreateOpen = false,
+  onConsumeInitialCreate,
   onChangeDivision,
   onSelectVessel,
   onAddVessel,
@@ -28,18 +34,28 @@ export function FleetView({
   const [createOpen, setCreateOpen] = useState(false);
 
   // New vessel form state
+  const [newDivision, setNewDivision] = useState<AgencyDivision>(activeDivision);
   const [buque, setBuque] = useState('');
   const [puerto, setPuerto] = useState('Coatzacoalcos');
   const [terminal, setTerminal] = useState('');
   const [estatus, setEstatus] = useState<VesselStatus>('Nominado');
   const [operacion, setOperacion] = useState('');
   const [cantidad, setCantidad] = useState('');
-  const [eta, setEta] = useState('2026-12-05 08:00');
+  const [eta, setEta] = useState('TBC');
   const [etb, setEtb] = useState('TBC');
   const [etd, setEtd] = useState('TBC');
   const [job, setJob] = useState('');
   const [imo, setImo] = useState('');
+  const [notaInicial, setNotaInicial] = useState('');
   const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    if (initialCreateOpen && canCreateVessel) {
+      setNewDivision(activeDivision);
+      setCreateOpen(true);
+      onConsumeInitialCreate?.();
+    }
+  }, [initialCreateOpen, canCreateVessel, activeDivision, onConsumeInitialCreate]);
 
   const divisionVessels = useMemo(
     () => vessels.filter((v) => v.division === activeDivision),
@@ -87,9 +103,14 @@ export function FleetView({
     }
     const id = `VES-${Date.now().toString().slice(-4)}`;
     const stamp = formatBitacoraStamp(new Date());
+    const authorTag = activeOperatorName ? `(${activeOperatorName}) ` : '';
+    const baseNote = `${stamp} ${authorTag}Escala registrada en estatus ${estatus} para ${puerto.trim()}.`;
+    const fullBitacora = notaInicial.trim()
+      ? `${baseNote}\n${stamp} ${authorTag}${notaInicial.trim()}`
+      : baseNote;
     const newVessel: Vessel = {
       id,
-      division: activeDivision,
+      division: newDivision,
       buque: buque.trim().toUpperCase(),
       puerto: puerto.trim(),
       terminal: terminal.trim() || 'Por asignar',
@@ -107,9 +128,10 @@ export function FleetView({
       loa: '—',
       beam: '—',
       sistemaActualizado: false,
-      bitacora: `${stamp} Escala registrada en estatus ${estatus} para ${puerto.trim()}.`,
+      bitacora: fullBitacora,
     };
     onAddVessel(newVessel);
+    onChangeDivision(newDivision);
     setCreateOpen(false);
     setBuque('');
     setTerminal('');
@@ -117,6 +139,7 @@ export function FleetView({
     setCantidad('');
     setJob('');
     setImo('');
+    setNotaInicial('');
     setFormError('');
   };
 
@@ -157,7 +180,10 @@ export function FleetView({
           {canCreateVessel && (
             <button
               type="button"
-              onClick={() => setCreateOpen(true)}
+              onClick={() => {
+                setNewDivision(activeDivision);
+                setCreateOpen(true);
+              }}
               className="inline-flex items-center gap-1.5 rounded-full bg-[#0071e3] px-4 py-2 text-[13px] font-medium text-white whitespace-nowrap transition-colors hover:bg-[#0077ed]"
             >
               <Plus className="h-4 w-4" />
@@ -354,8 +380,8 @@ export function FleetView({
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title={`Nueva escala · ${activeDivision}`}
-        subtitle="Registra un buque en el control marítimo con seguimiento de bitácora."
+        title={`Nueva escala · ${newDivision}`}
+        subtitle="Registra un buque en el control marítimo con seguimiento en tiempo real."
       >
         <form onSubmit={handleCreate} className="space-y-4">
           {formError && (
@@ -364,6 +390,17 @@ export function FleetView({
             </p>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="block sm:col-span-2">
+              <span className="text-[12px] font-medium text-[#6e6e73]">División de Control Marítimo</span>
+              <select
+                value={newDivision}
+                onChange={(e) => setNewDivision(e.target.value as AgencyDivision)}
+                className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13.5px] font-medium text-[#1d1d1f]"
+              >
+                <option value="Charter Agent">Charter Agent</option>
+                <option value="Husbandry Agent">Husbandry Agent</option>
+              </select>
+            </label>
             <label className="block">
               <span className="text-[12px] font-medium text-[#6e6e73]">Nombre del buque *</span>
               <input
@@ -436,6 +473,7 @@ export function FleetView({
                 type="text"
                 value={eta}
                 onChange={(e) => setEta(e.target.value)}
+                placeholder="YYYY-MM-DD HH:mm o TBC"
                 className="mt-1 w-full rounded-xl border border-[#d2d2d7] px-3 py-2 font-mono-num text-[13.5px]"
               />
             </label>
@@ -445,6 +483,17 @@ export function FleetView({
                 type="text"
                 value={etb}
                 onChange={(e) => setEtb(e.target.value)}
+                placeholder="YYYY-MM-DD HH:mm o TBC"
+                className="mt-1 w-full rounded-xl border border-[#d2d2d7] px-3 py-2 font-mono-num text-[13.5px]"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[12px] font-medium text-[#6e6e73]">ETD</span>
+              <input
+                type="text"
+                value={etd}
+                onChange={(e) => setEtd(e.target.value)}
+                placeholder="YYYY-MM-DD HH:mm o TBC"
                 className="mt-1 w-full rounded-xl border border-[#d2d2d7] px-3 py-2 font-mono-num text-[13.5px]"
               />
             </label>
@@ -458,7 +507,7 @@ export function FleetView({
                 className="mt-1 w-full rounded-xl border border-[#d2d2d7] px-3 py-2 font-mono-num text-[13.5px]"
               />
             </label>
-            <label className="block">
+            <label className="block sm:col-span-2">
               <span className="text-[12px] font-medium text-[#6e6e73]">IMO</span>
               <input
                 type="text"
@@ -466,6 +515,18 @@ export function FleetView({
                 onChange={(e) => setImo(e.target.value)}
                 placeholder="Ej. 9812345"
                 className="mt-1 w-full rounded-xl border border-[#d2d2d7] px-3 py-2 font-mono-num text-[13.5px]"
+              />
+            </label>
+            <label className="block sm:col-span-2">
+              <span className="text-[12px] font-medium text-[#6e6e73]">
+                Observación inicial de seguimiento (opcional)
+              </span>
+              <textarea
+                rows={2}
+                value={notaInicial}
+                onChange={(e) => setNotaInicial(e.target.value)}
+                placeholder="Ej. Confirmada nominación por fletador, pendiente ventana de muelle..."
+                className="mt-1 w-full rounded-xl border border-[#d2d2d7] px-3 py-2 text-[13.5px]"
               />
             </label>
           </div>

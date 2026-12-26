@@ -699,7 +699,10 @@ function buildRequirementPayload(
     id,
     workspaceId: WORKSPACE_ID,
     fecha: clampStr(req.fecha, 40),
-    usuario: clampStr(req.usuario || actor.updatedBy, 120),
+    usuario: clampStr(
+      existingCreatedAt ? req.usuario : req.usuario || actor.updatedBy,
+      120
+    ),
     tipo: clampStr(req.tipo || 'OPERACIONES', 80),
     buque: clampStr(req.buque, 160),
     puerto: clampStr(req.puerto, 120),
