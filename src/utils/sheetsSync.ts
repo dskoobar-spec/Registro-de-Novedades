@@ -111,6 +111,26 @@ function escapeSheetTitle(title: string): string {
   return `'${title.replace(/'/g, "''")}'`;
 }
 
+const MONTH_MAP: Record<string, string> = {
+  ene: '01',
+  jan: '01',
+  feb: '02',
+  mar: '03',
+  abr: '04',
+  apr: '04',
+  may: '05',
+  jun: '06',
+  jul: '07',
+  ago: '08',
+  aug: '08',
+  sep: '09',
+  set: '09',
+  oct: '10',
+  nov: '11',
+  dic: '12',
+  dec: '12',
+};
+
 export function normalizeSheetDate(value: unknown, fallback = ''): string {
   if (value === null || value === undefined) return fallback;
   const raw = String(value).trim();
@@ -121,8 +141,30 @@ export function normalizeSheetDate(value: unknown, fallback = ''): string {
     return raw;
   }
 
-  // Handle dd/mm/yyyy HH:mm or dd-mm-yyyy HH:mm commonly formatted in Google Sheets (es-MX)
-  const dmyMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  // Handle dd-mmm-yyyy HH:mm (Spanish or English month abbreviations: "09-dic-2026 13:35", "10-nov-2026 07:19")
+  const dMonYMatch = raw.match(
+    /^(\d{1,2})[-/\s]([a-zA-Záéíóúñ]{3,})[-/\s](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2})?)?/i
+  );
+  if (dMonYMatch) {
+    const monKey = dMonYMatch[2]
+      .slice(0, 3)
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const m = MONTH_MAP[monKey];
+    if (m) {
+      const d = dMonYMatch[1].padStart(2, '0');
+      const y = dMonYMatch[3];
+      const hh = (dMonYMatch[4] || '00').padStart(2, '0');
+      const mm = (dMonYMatch[5] || '00').padStart(2, '0');
+      return `${y}-${m}-${d} ${hh}:${mm}`;
+    }
+  }
+
+  // Handle dd/mm/yyyy [HH:mm[:ss]] or dd-mm-yyyy [HH:mm[:ss]] commonly formatted in Google Sheets (es-MX)
+  const dmyMatch = raw.match(
+    /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2})?)?/
+  );
   if (dmyMatch) {
     const d = dmyMatch[1].padStart(2, '0');
     const m = dmyMatch[2].padStart(2, '0');
@@ -165,13 +207,44 @@ export function detectPortFromText(text: string): string {
   return 'México';
 }
 
-export function detectVesselFromText(text: string): string {
-  const match = text.match(
-    /\b((?:M\/?T|M\/?V|S\/?S)\s+[A-Z0-9][A-Z0-9\s-]{1,36}?)(?=\s+(?:AT|IN|EN|PARA|FROM|TO|FOR|ON|BY|DEL|DE|PORT|PUERTO)\b|[\/,\.\-\(\)\n]|$)/i
-  );
-  if (match) {
-    return match[1].trim().replace(/\s+/g, ' ').toUpperCase();
+export function detectVesselFromText(text: string, knownVessels: string[] = []): string {
+  const upperText = (text || '').toUpperCase();
+
+  // 1) Match against known vessels from Control Marítimo first (longest name first)
+  if (knownVessels.length > 0) {
+    const sorted = [...knownVessels]
+      .map((v) => v.trim())
+      .filter((v) => v.length >= 3)
+      .sort((a, b) => b.length - a.length);
+
+    for (const vesselName of sorted) {
+      const upperVessel = vesselName.toUpperCase();
+      if (upperText.includes(upperVessel)) {
+        return upperVessel;
+      }
+      const stripped = upperVessel.replace(/^(?:M\.?\/?T\.?|M\.?\/?V\.?|S\.?\/?S\.?)\s+/, '').trim();
+      if (stripped.length >= 4 && upperText.includes(stripped)) {
+        return upperVessel;
+      }
+    }
   }
+
+  // 2) Match standard maritime prefixes including M.V. / M.T. / M/V / M/T / MV / MT / S/S
+  const prefixMatch = text.match(
+    /\b((?:M\.?\/?T\.?|M\.?\/?V\.?|S\.?\/?S\.?)\s+[A-Z0-9][A-Z0-9\s-]{1,36}?)(?=\s+(?:AT|IN|EN|PARA|FROM|TO|FOR|ON|BY|DEL|DE|PORT|PUERTO|ETA|ETB|ETD)\b|[\/,\.\-\(\)\[\]\n]|$)/i
+  );
+  if (prefixMatch) {
+    return prefixMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
+  }
+
+  // 3) Match "BUQUE <NAME>" or "VESSEL <NAME>"
+  const keywordMatch = text.match(
+    /\b(?:BUQUE|VESSEL)\s+([A-Z0-9][A-Z0-9\s-]{2,32}?)(?=\s+(?:EN|AT|IN|CON|PARA|DEL|DE|ON|ETA|ETB|ETD|A\s+TRAVES)\b|[\/,\.\-\(\)\[\]\n]|$)/i
+  );
+  if (keywordMatch) {
+    return keywordMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
+  }
+
   return 'Por asignar';
 }
 
@@ -214,7 +287,8 @@ export function mapSheetBarcoToVessel(raw: Record<string, unknown>, index: numbe
 
 export function mapSheetPendienteToRequirement(
   raw: Record<string, unknown>,
-  index: number
+  index: number,
+  knownVessels: string[] = []
 ): Requirement {
   const sheetRow = Number(raw.sheetRow || index + 2);
   const statusStr = String(raw.status ?? raw.estatus ?? 'EN PROCESO').toUpperCase();
@@ -225,7 +299,7 @@ export function mapSheetPendienteToRequirement(
   const asunto = String(raw.asunto || '').trim();
   const requerimiento = String(raw.requerimiento || '').trim();
   const combined = `${asunto} ${requerimiento}`;
-  const buque = String(raw.buque || '').trim() || detectVesselFromText(combined);
+  const buque = String(raw.buque || '').trim() || detectVesselFromText(combined, knownVessels);
   const puerto = String(raw.puerto || '').trim() || detectPortFromText(combined);
   const fecha = normalizeSheetDate(raw.fechaRecep ?? raw.fecha, '');
   const fechaFin = normalizeSheetDate(raw.fechaFin, '');
@@ -416,6 +490,14 @@ export function detectRequirementSheetLayout(values: string[][]): DetectedSheetL
   }
 
   if (bestRow >= 0 && bestScore >= 2) {
+    // If Observaciones header is blank/untitled, check if the column right after Requerimiento holds observations
+    if (bestMap.observacion === undefined && bestMap.requerimiento !== undefined) {
+      const candidateCol = bestMap.requerimiento + 1;
+      const alreadyAssigned = Object.values(bestMap).includes(candidateCol);
+      if (!alreadyAssigned) {
+        bestMap.observacion = candidateCol;
+      }
+    }
     return {
       headerRowIndex: bestRow,
       dataStartRow: bestRow + 2,
@@ -423,20 +505,19 @@ export function detectRequirementSheetLayout(values: string[][]): DetectedSheetL
     };
   }
 
-  // Fallback to standard Registro General layout (Cols B–J, header row 1)
+  // Fallback to Registro General layout (Cols B–I: STATUS, FECHA RECEPCION, FECHA TERMINO, TIEMPO RESPUESTA, TIPO, ASUNTO, REQUERIMIENTO, OBSERVACIONES)
   return {
     headerRowIndex: 0,
     dataStartRow: 2,
     columns: {
-      fechaRecep: 1,
-      usuario: 2,
-      tipo: 3,
-      asunto: 4,
-      requerimiento: 5,
-      observacion: 6,
-      status: 7,
-      fechaFin: 8,
-      tiempoResp: 9,
+      status: 1,
+      fechaRecep: 2,
+      fechaFin: 3,
+      tiempoResp: 4,
+      tipo: 5,
+      asunto: 6,
+      requerimiento: 7,
+      observacion: 8,
     },
   };
 }
@@ -489,7 +570,10 @@ export function parseVesselsFromSheetValues(values: string[][]): Vessel[] {
   return vessels;
 }
 
-export function parseRequirementsFromSheetValues(values: string[][]): Requirement[] {
+export function parseRequirementsFromSheetValues(
+  values: string[][],
+  knownVessels: string[] = []
+): Requirement[] {
   if (!values.length) return [];
   const layout = detectRequirementSheetLayout(values);
   const cols = layout.columns;
@@ -524,7 +608,8 @@ export function parseRequirementsFromSheetValues(values: string[][]): Requiremen
           buque: get('buque'),
           puerto: get('puerto'),
         },
-        requirements.length
+        requirements.length,
+        knownVessels
       )
     );
   }
@@ -540,20 +625,27 @@ export function pickSuggestedSheets(sheetNames: string[]): {
     s
       .toLowerCase()
       .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
 
   const vesselsSheet =
-    sheetNames.find((name) => /control.*marit|maritim|buques|barcos|flota|escalas/.test(norm(name))) ||
+    sheetNames.find((name) => /control.*marit/.test(norm(name))) ||
+    sheetNames.find((name) => /maritim|buques|barcos|flota|escalas/.test(norm(name))) ||
     sheetNames[0] ||
     '';
 
+  const candidates = sheetNames.filter((name) => name !== vesselsSheet);
+  const isHelperSheet = (name: string) =>
+    /pegar|plantilla|dashboard|instruccion|catalog|config|ayuda/.test(norm(name));
+
+  // Prioritized selection so "Registro General" ALWAYS wins over helper tabs like "Pegar Correo"
   const requirementsSheet =
-    sheetNames.find(
-      (name) =>
-        name !== vesselsSheet &&
-        /registro.*general|requerimiento|pendiente|novedad|correo|registro/.test(norm(name))
-    ) ||
-    sheetNames.find((name) => name !== vesselsSheet) ||
+    candidates.find((name) => /registro\s*general/.test(norm(name))) ||
+    candidates.find((name) => !isHelperSheet(name) && /requerimiento|pendiente|novedad/.test(norm(name))) ||
+    candidates.find((name) => !isHelperSheet(name) && /registro/.test(norm(name))) ||
+    candidates.find((name) => !isHelperSheet(name) && /correo/.test(norm(name))) ||
+    candidates.find((name) => !isHelperSheet(name)) ||
+    candidates[0] ||
     '';
 
   return { vesselsSheet, requirementsSheet };
@@ -643,13 +735,19 @@ export async function pullFromGoogleSheets(
         ? preferredSheets.vesselsSheetName
         : meta.suggestedVesselsSheet;
 
-    const requirementsSheetName =
+    const preferredReq =
       preferredSheets?.requirementsSheetName &&
       meta.sheetNames.includes(preferredSheets.requirementsSheetName)
         ? preferredSheets.requirementsSheetName
+        : '';
+
+    // Auto-heal if a previous session had mistakenly selected a helper tab like "Pegar Correo"
+    let requirementsSheetName =
+      preferredReq && !/pegar/i.test(preferredReq)
+        ? preferredReq
         : meta.suggestedRequirementsSheet;
 
-    const [vesselValues, reqValues] = await Promise.all([
+    const [vesselValues, initialReqValues] = await Promise.all([
       vesselsSheetName ? fetchSheetValues(spreadsheetId, vesselsSheetName, accessToken) : Promise.resolve([]),
       requirementsSheetName && requirementsSheetName !== vesselsSheetName
         ? fetchSheetValues(spreadsheetId, requirementsSheetName, accessToken)
@@ -657,7 +755,27 @@ export async function pullFromGoogleSheets(
     ]);
 
     const vessels = parseVesselsFromSheetValues(vesselValues);
-    const requirements = parseRequirementsFromSheetValues(reqValues);
+    const knownVesselNames = vessels.map((v) => v.buque);
+    let requirements = parseRequirementsFromSheetValues(initialReqValues, knownVesselNames);
+
+    // If the selected requirements tab returned 0 rows and another suggested tab exists, auto-probe it
+    if (
+      requirements.length === 0 &&
+      meta.suggestedRequirementsSheet &&
+      meta.suggestedRequirementsSheet !== requirementsSheetName &&
+      meta.suggestedRequirementsSheet !== vesselsSheetName
+    ) {
+      const fallbackValues = await fetchSheetValues(
+        spreadsheetId,
+        meta.suggestedRequirementsSheet,
+        accessToken
+      );
+      const fallbackReqs = parseRequirementsFromSheetValues(fallbackValues, knownVesselNames);
+      if (fallbackReqs.length > 0) {
+        requirementsSheetName = meta.suggestedRequirementsSheet;
+        requirements = fallbackReqs;
+      }
+    }
 
     return {
       ok: true,

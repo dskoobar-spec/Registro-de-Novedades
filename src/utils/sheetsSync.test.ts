@@ -41,17 +41,24 @@ test('converts 0-based column indices to Excel/Sheets column letters', () => {
   assert.equal(columnIndexToLetter(26), 'AA');
 });
 
-test('suggests vessel and requirement sheet tabs dynamically without hardcoding Sheet1', () => {
+test('suggests vessel and requirement sheet tabs dynamically and ignores Pegar Correo helper tab', () => {
   const picked = pickSuggestedSheets(['Resumen', 'Control Marítimo', 'Registro General', 'Catálogo']);
   assert.equal(picked.vesselsSheet, 'Control Marítimo');
   assert.equal(picked.requirementsSheet, 'Registro General');
+
+  const realOrder = pickSuggestedSheets(['Pegar Correo', 'Control Marítimo', 'Registro General', 'Octubre']);
+  assert.equal(realOrder.vesselsSheet, 'Control Marítimo');
+  assert.equal(realOrder.requirementsSheet, 'Registro General');
 });
 
-test('normalizes dates from Google Sheets formatted strings, ISO strings, and TBC', () => {
+test('normalizes dates from Google Sheets formatted strings, Spanish months, ISO strings, and TBC', () => {
   assert.equal(normalizeSheetDate('TBC'), 'TBC');
   assert.equal(normalizeSheetDate('tbc'), 'TBC');
   assert.equal(normalizeSheetDate('2026-12-03 08:30'), '2026-12-03 08:30');
   assert.equal(normalizeSheetDate('03/12/2026 08:30'), '2026-12-03 08:30');
+  assert.equal(normalizeSheetDate('17/12/2026 10:17:10'), '2026-12-17 10:17');
+  assert.equal(normalizeSheetDate('09-dic-2026 13:35'), '2026-12-09 13:35');
+  assert.equal(normalizeSheetDate('10-nov-2026 07:19'), '2026-11-10 07:19');
   assert.equal(normalizeSheetDate('', 'TBC'), 'TBC');
   const isoFormatted = normalizeSheetDate('2026-12-03T14:15:00.000Z');
   assert.match(isoFormatted, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
@@ -87,28 +94,48 @@ test('detects headers and parses Control Marítimo values dynamically', () => {
   assert.equal(vessels[0].eta, '2026-12-03 08:00');
 });
 
-test('detects headers and parses Registro General values dynamically', () => {
+test('detects headers and parses real Registro General layout (Cols A-I) with Spanish dates and known vessels', () => {
   const sheetRows = [
-    ['', 'FECHA RECEPCIÓN', 'TIPO', 'ASUNTO', 'REQUERIMIENTO', 'OBSERVACIONES', 'ESTATUS'],
+    ['NO', 'STATUS', 'FECHA RECEPCION', 'FECHA TERMINO', 'TIEMPO RESPUESTA', 'TIPO', 'ASUNTO', 'REQUERIMIENTO', ''],
     [
       '',
-      '01/12/2026 10:15',
-      'CREW CHANGE',
-      'CREW CHANGE REQUEST - MV ATLANTIC LARCH AT MANZANILLO',
-      'COORDINACIÓN DE CAMBIO DE TRIPULACIÓN EN MANZANILLO PARA MV ATLANTIC LARCH.',
-      'Trámite INM concluido',
       'FINALIZADO',
+      '10-nov-2026 07:19',
+      '16/12/2026',
+      '866 hrs 11 min',
+      'CREW CHANGE',
+      'PS NEW ORLEANS - CREW CHANGE IN PAJARITOS, MEXICO ETA 10TH NOVEMBER',
+      'SOLICITAN COTIZACIÓN EPDA PARA CAMBIO DE TRIPULACIÓN EN EL BUQUE PS NEW ORLEANS EN EL PUERTO DE PAJARITOS.',
+      '• [10-Nov-2026 07:26] Correo recibido',
+    ],
+    [
+      '',
+      'FINALIZADO',
+      '13-dic-2026 18:48',
+      '17/12/2026 16:44:08',
+      '93 hrs 56 min',
+      'CREW CHANGE',
+      'M.V. JNS RIVER -HUSBANDRY SERVICE AT COATZACOALCOS, MEXICO',
+      'SOLICITAN EPDA DE SERVICIOS DE HUSBANDRY PARA EL BUQUE JNS RIVER EN COATZACOALCOS.',
+      '• [14-Dic-2026 08:41] Confirmado',
     ],
   ];
 
   const layout = detectRequirementSheetLayout(sheetRows);
   assert.equal(layout.headerRowIndex, 0);
-  const reqs = parseRequirementsFromSheetValues(sheetRows);
-  assert.equal(reqs.length, 1);
+  assert.equal(layout.columns.observacion, 8);
+  const reqs = parseRequirementsFromSheetValues(sheetRows, ['PS NEW ORLEANS']);
+  assert.equal(reqs.length, 2);
   assert.equal(reqs[0].sheetRow, 2);
   assert.equal(reqs[0].estatus, 'FINALIZADO');
-  assert.equal(reqs[0].puerto, 'Manzanillo');
-  assert.equal(reqs[0].buque, 'MV ATLANTIC LARCH');
+  assert.equal(reqs[0].fecha, '2026-11-10 07:19');
+  assert.equal(reqs[0].puerto, 'Pajaritos');
+  assert.equal(reqs[0].buque, 'PS NEW ORLEANS');
+  assert.equal(reqs[0].observaciones, '• [10-Nov-2026 07:26] Correo recibido');
+  assert.equal(reqs[1].fecha, '2026-12-13 18:48');
+  assert.equal(reqs[1].fechaFin, '2026-12-17 16:44');
+  assert.equal(reqs[1].puerto, 'Coatzacoalcos');
+  assert.equal(reqs[1].buque, 'M.V. JNS RIVER');
 });
 
 test('maps Control Marítimo row and Registro General row helpers', () => {
