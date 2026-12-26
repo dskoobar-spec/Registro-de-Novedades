@@ -1278,7 +1278,9 @@ export default function App() {
             companyName={state.siteContent.companyName}
             initialSearch={reqInitialSearch}
             canManageRequirements={permissions.canManageRequirements}
+            canEditDetails={isAdminAccount && permissions.canManageRequirements}
             canAnalyzeEmail={permissions.canAnalyzeEmail}
+            knownVessels={state.vessels.map((v) => v.buque)}
             activeOperatorName={activeOperatorName}
             onAddRequirement={handleAddRequirement}
             onUpdateRequirement={handleUpdateRequirement}

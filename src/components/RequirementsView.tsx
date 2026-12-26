@@ -5,6 +5,7 @@ import {
   Clock,
   LayoutGrid,
   Mail,
+  Pencil,
   Plus,
   Search,
   Share2,
@@ -27,7 +28,9 @@ interface RequirementsViewProps {
   companyName: string;
   initialSearch?: string;
   canManageRequirements: boolean;
+  canEditDetails: boolean;
   canAnalyzeEmail: boolean;
+  knownVessels?: string[];
   activeOperatorName?: string;
   onAddRequirement: (req: Requirement) => void;
   onUpdateRequirement: (req: Requirement) => void;
@@ -42,7 +45,9 @@ export function RequirementsView({
   companyName,
   initialSearch = '',
   canManageRequirements,
+  canEditDetails,
   canAnalyzeEmail,
+  knownVessels = [],
   activeOperatorName,
   onAddRequirement,
   onUpdateRequirement,
@@ -55,8 +60,16 @@ export function RequirementsView({
   const [dateFilter, setDateFilter] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('table');
   const [selectedReqId, setSelectedReqId] = useState<string | null>(null);
+  const [openInEditMode, setOpenInEditMode] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+
+  const allKnownVessels = useMemo(() => {
+    const fromReqs = requirements
+      .map((r) => r.buque)
+      .filter((b) => b && b !== 'Por asignar');
+    return [...knownVessels, ...fromReqs];
+  }, [knownVessels, requirements]);
 
   // Manual creation state
   const [tipo, setTipo] = useState('PDA');
@@ -534,7 +547,10 @@ export function RequirementsView({
                   return (
                     <tr
                       key={req.id}
-                      onClick={() => setSelectedReqId(req.id)}
+                      onClick={() => {
+                        setOpenInEditMode(false);
+                        setSelectedReqId(req.id);
+                      }}
                       className="group cursor-pointer align-top transition-colors hover:bg-[#f5f5f7]/65"
                     >
                       <td className="py-4 pl-5 pr-2.5 whitespace-nowrap">
@@ -553,7 +569,13 @@ export function RequirementsView({
                       </td>
 
                       <td className="px-2.5 py-4 whitespace-nowrap">
-                        <p className="text-[12.5px] font-semibold text-[#1d1d1f]">{req.buque}</p>
+                        <p
+                          className={`text-[12.5px] font-semibold ${
+                            req.buque === 'Por asignar' ? 'text-[#b45309]' : 'text-[#1d1d1f]'
+                          }`}
+                        >
+                          {req.buque}
+                        </p>
                         <p className="mt-0.5 text-[11.5px] text-[#6e6e73]">{req.puerto}</p>
                       </td>
 
@@ -608,6 +630,20 @@ export function RequirementsView({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center justify-end gap-1.5">
+                          {canEditDetails && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenInEditMode(true);
+                                setSelectedReqId(req.id);
+                              }}
+                              aria-label={`Editar ${req.id}`}
+                              className="inline-flex items-center gap-1 rounded-full border border-[#d2d2d7] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#1d1d1f] transition-colors hover:bg-[#f5f5f7]"
+                            >
+                              <Pencil className="h-3 w-3 text-[#0071e3]" />
+                              Editar
+                            </button>
+                          )}
                           {canManageRequirements && (
                             <button
                               type="button"
@@ -619,7 +655,10 @@ export function RequirementsView({
                           )}
                           <button
                             type="button"
-                            onClick={() => setSelectedReqId(req.id)}
+                            onClick={() => {
+                              setOpenInEditMode(false);
+                              setSelectedReqId(req.id);
+                            }}
                             aria-label={`Abrir expediente ${req.id}`}
                             className="inline-flex items-center gap-0.5 rounded-full px-2 py-1 text-[11.5px] font-medium text-[#0071e3] transition-colors hover:bg-[#0071e3]/8"
                           >
@@ -700,6 +739,19 @@ export function RequirementsView({
                     className="flex items-center gap-2 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    {canEditDetails && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenInEditMode(true);
+                          setSelectedReqId(req.id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#d2d2d7] bg-white px-3 py-1 text-[12px] font-medium text-[#1d1d1f] hover:bg-[#f5f5f7]"
+                      >
+                        <Pencil className="h-3 w-3 text-[#0071e3]" />
+                        Editar
+                      </button>
+                    )}
                     {canManageRequirements && (
                       <button
                         type="button"
@@ -711,7 +763,10 @@ export function RequirementsView({
                     )}
                     <button
                       type="button"
-                      onClick={() => setSelectedReqId(req.id)}
+                      onClick={() => {
+                        setOpenInEditMode(false);
+                        setSelectedReqId(req.id);
+                      }}
                       className="inline-flex items-center gap-0.5 text-[12.5px] font-medium text-[#0071e3]"
                     >
                       Abrir
@@ -729,9 +784,16 @@ export function RequirementsView({
       <RequirementDetailDrawer
         requirement={selectedRequirement}
         canManageRequirements={canManageRequirements}
-        onClose={() => setSelectedReqId(null)}
+        canEditDetails={canEditDetails}
+        initialEditMode={openInEditMode}
+        knownVessels={allKnownVessels}
+        onClose={() => {
+          setSelectedReqId(null);
+          setOpenInEditMode(false);
+        }}
         onToggleStatus={handleToggleStatus}
         onAddObservation={handleAddObservation}
+        onSaveDetails={onUpdateRequirement}
       />
 
       {/* Create Requirement Modal */}

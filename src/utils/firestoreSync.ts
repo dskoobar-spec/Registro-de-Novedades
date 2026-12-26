@@ -779,7 +779,15 @@ export async function bulkSyncSheetsPullToFirestore(
   existingVesselSnap.forEach((d) => existingVesselCreated.set(d.id, d.data().createdAt));
 
   const existingReqCreated = new Map<string, unknown>();
-  existingReqSnap.forEach((d) => existingReqCreated.set(d.id, d.data().createdAt));
+  const existingReqMeta = new Map<string, { buque: string; puerto: string }>();
+  existingReqSnap.forEach((d) => {
+    const data = d.data();
+    existingReqCreated.set(d.id, data.createdAt);
+    existingReqMeta.set(d.id, {
+      buque: typeof data.buque === 'string' ? data.buque : '',
+      puerto: typeof data.puerto === 'string' ? data.puerto : '',
+    });
+  });
 
   const ops: Array<{ ref: ReturnType<typeof doc>; payload: Record<string, unknown> }> = [];
 
@@ -793,9 +801,21 @@ export async function bulkSyncSheetsPullToFirestore(
 
   for (const r of requirements) {
     const id = sanitizeDocId(r.id, 'SH-REQ');
+    const prevMeta = existingReqMeta.get(id);
+    const mergedReq: Requirement = {
+      ...r,
+      buque:
+        r.buque === 'Por asignar' && prevMeta?.buque && prevMeta.buque !== 'Por asignar'
+          ? prevMeta.buque
+          : r.buque,
+      puerto:
+        r.puerto === 'México' && prevMeta?.puerto && prevMeta.puerto !== 'México'
+          ? prevMeta.puerto
+          : r.puerto,
+    };
     ops.push({
       ref: doc(db, 'requirements', id),
-      payload: buildRequirementPayload(r, id, actor, existingReqCreated.get(id) ?? null),
+      payload: buildRequirementPayload(mergedReq, id, actor, existingReqCreated.get(id) ?? null),
     });
   }
 

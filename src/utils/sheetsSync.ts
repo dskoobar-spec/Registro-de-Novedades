@@ -614,6 +614,21 @@ export function parseRequirementsFromSheetValues(
     );
   }
 
+  // Second pass: resolve remaining "Por asignar" rows using vessels discovered in other rows
+  const discoveredVessels = Array.from(
+    new Set([
+      ...knownVessels,
+      ...requirements.map((r) => r.buque).filter((b) => b && b !== 'Por asignar'),
+    ])
+  );
+  if (discoveredVessels.length > 0) {
+    return requirements.map((r) => {
+      if (r.buque !== 'Por asignar') return r;
+      const detected = detectVesselFromText(`${r.asunto} ${r.requerimiento}`, discoveredVessels);
+      return detected !== 'Por asignar' ? { ...r, buque: detected } : r;
+    });
+  }
+
   return requirements;
 }
 
