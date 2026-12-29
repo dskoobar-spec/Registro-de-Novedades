@@ -245,9 +245,14 @@ function formatOrdinalAtraque(n: number): string {
  * - Within <= 36 hours
  * - Pending TBC
  */
-export function detectOperationalAlerts(vessels: Vessel[], now: Date = new Date()): VesselAlert[] {
+export function detectOperationalAlerts(
+  vessels: Vessel[],
+  now: Date = new Date(),
+  windowHours = 36
+): VesselAlert[] {
   const alerts: VesselAlert[] = [];
-  const thresholdMs = 36 * 60 * 60 * 1000;
+  const safeWindow = Number.isFinite(windowHours) && windowHours > 0 ? windowHours : 36;
+  const thresholdMs = safeWindow * 60 * 60 * 1000;
 
   for (const v of vessels) {
     if (v.estatus === 'Zarpó' || v.sistemaActualizado) continue;

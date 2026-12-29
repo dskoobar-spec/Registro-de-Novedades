@@ -16,6 +16,16 @@ export type VesselStatus =
   | 'Atracado'
   | 'Zarpó';
 
+export interface VesselChecklistItem {
+  id: string;
+  label: string;
+  done: boolean;
+  doneBy?: string;
+  doneAt?: string;
+  nota?: string;
+  esPersonalizado?: boolean;
+}
+
 export interface Vessel {
   id: string;
   division: AgencyDivision;
@@ -37,6 +47,7 @@ export interface Vessel {
   beam: string;
   sistemaActualizado: boolean;
   bitacora: string; // newline separated "[dd-MMM-yyyy HH:mm] ..."
+  checklist?: VesselChecklistItem[];
   sheetRow?: number;
   pendingSheetsSync?: boolean;
 }
@@ -80,6 +91,27 @@ export interface Requirement {
 export type CurrencyCode = 'USD' | 'MXN';
 export type IvaRate = '16' | '0' | 'EXENTO';
 export type FinanceServiceStatus = 'ABIERTO' | 'EN CURSO' | 'CERRADO';
+export type DaStage =
+  | 'PDA_ENVIADA'
+  | 'ANTICIPO_RECIBIDO'
+  | 'EN_OPERACION'
+  | 'FDA_ENVIADO'
+  | 'LIQUIDADO';
+export type SubagentFeeMode = 'FIJO' | 'PORCENTAJE';
+export type PdaChargeCategory = 'PORT_CREW' | 'AGENCY';
+
+export interface PdaChargeItem {
+  id: string;
+  categoria: PdaChargeCategory;
+  concepto: string;
+  remarks: string;
+  montoPda: number;
+  montoFda: number;
+  verificado: boolean;
+  notaCambio: string;
+  esNuevoFda?: boolean;
+}
+
 export type FinanceMovementClass =
   | 'ANTICIPO_CLIENTE'
   | 'COBRO_CLIENTE'
@@ -108,6 +140,19 @@ export interface FinanceService {
   estadoAnticipoInicial: 'ACTIVO' | 'ANULADO';
   notaAnticipoInicial: string;
   margenSubagente: number;
+  // PDA / FDA / Subagent & DA Lifecycle fields (strictly without receiving bank account)
+  pdaRef?: string;
+  pdaRevision?: string;
+  fdaRef?: string;
+  proposito?: string;
+  pdaFecha?: string;
+  portStay?: string;
+  etapaDa?: DaStage;
+  tieneSubagente?: boolean;
+  subagenteNombre?: string;
+  subagenteModo?: SubagentFeeMode;
+  subagentePorcentaje?: number;
+  cargosPda?: PdaChargeItem[];
 }
 
 export interface FinanceMovement {
@@ -282,15 +327,61 @@ export interface SheetsSyncConfig {
   lastSyncMessage: string;
 }
 
+export interface OperationalConfig {
+  charterChecklistTemplate: string[];
+  husbandryChecklistTemplate: string[];
+  handoverFixedBlocks: string[];
+  slaRequirementHours: number;
+  vesselAlertWindowHours: number;
+}
+
+export interface ShiftHandoverNote {
+  id: string;
+  texto: string;
+  autor: string;
+  creadoEn: string;
+  prioridad: 'normal' | 'urgente';
+  resuelto?: boolean;
+}
+
+export type ShiftTurnName = 'Matutino' | 'Vespertino' | 'Nocturno' | 'Guardia';
+
+export interface ShiftHandover {
+  id: string;
+  fecha: string; // YYYY-MM-DD
+  turno: ShiftTurnName;
+  creadoPor: string;
+  resumenAuto: string;
+  notas: ShiftHandoverNote[];
+  confirmadoPor?: string;
+  confirmadoEn?: string;
+}
+
+export interface DailyReminder {
+  id: string;
+  titulo: string;
+  detalle: string;
+  vence: string; // YYYY-MM-DD HH:mm or free short text
+  prioridad: 'normal' | 'alta';
+  creadoPor: string;
+  creadoEn: string;
+  completado: boolean;
+  completadoPor?: string;
+  completadoEn?: string;
+}
+
 export interface IssAppState {
   vessels: Vessel[];
   requirements: Requirement[];
+  shiftHandovers: ShiftHandover[];
+  dailyReminders: DailyReminder[];
   financeServices: FinanceService[];
   financeMovements: FinanceMovement[];
   vehicles: FleetVehicle[];
   vehicleTrips: VehicleTrip[];
   fuelFills: FuelFill[];
   siteContent: SiteContentConfig;
+  operationalConfig: OperationalConfig;
   operators: OperatorProfile[];
   sheetsConfig: SheetsSyncConfig;
 }

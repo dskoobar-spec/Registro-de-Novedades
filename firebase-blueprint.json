@@ -33,6 +33,7 @@
         "requirementsSheetName": { "type": "string", "maxLength": 120 },
         "lastSyncAt": { "type": "string", "maxLength": 40 },
         "lastSyncMessage": { "type": "string", "maxLength": 400 },
+        "operationalConfigJson": { "type": "string", "maxLength": 16000 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["brandName", "companyName", "updatedAt"]
@@ -108,6 +109,7 @@
         "beam": { "type": "string", "maxLength": 40 },
         "sistemaActualizado": { "type": "boolean" },
         "bitacora": { "type": "string", "maxLength": 20000 },
+        "checklistJson": { "type": "string", "maxLength": 20000 },
         "sheetRow": { "type": "number" },
         "pendingSheetsSync": { "type": "boolean" },
         "operatorAccessKey": { "type": "string", "maxLength": 64 },
@@ -211,6 +213,21 @@
         "estadoAnticipoInicial": { "type": "string", "enum": ["ACTIVO", "ANULADO"] },
         "notaAnticipoInicial": { "type": "string", "maxLength": 1000 },
         "margenSubagente": { "type": "number" },
+        "pdaRef": { "type": "string", "maxLength": 120 },
+        "pdaRevision": { "type": "string", "maxLength": 20 },
+        "fdaRef": { "type": "string", "maxLength": 120 },
+        "proposito": { "type": "string", "maxLength": 240 },
+        "pdaFecha": { "type": "string", "maxLength": 40 },
+        "portStay": { "type": "string", "maxLength": 80 },
+        "etapaDa": {
+          "type": "string",
+          "enum": ["PDA_ENVIADA", "ANTICIPO_RECIBIDO", "EN_OPERACION", "FDA_ENVIADO", "LIQUIDADO"]
+        },
+        "tieneSubagente": { "type": "boolean" },
+        "subagenteNombre": { "type": "string", "maxLength": 160 },
+        "subagenteModo": { "type": "string", "enum": ["FIJO", "PORCENTAJE"] },
+        "subagentePorcentaje": { "type": "number" },
+        "cargosPdaJson": { "type": "string", "maxLength": 32000 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "workspaceId", "creado", "buque", "cliente", "moneda", "venta", "honorarios", "estado", "updatedAt"]
@@ -302,12 +319,54 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "workspaceId", "vehicleId", "fecha", "odometro", "litros", "importe", "moneda", "conductor", "updatedAt"]
+    },
+    "ShiftHandover": {
+      "title": "ShiftHandover",
+      "description": "Operational shift handover log shared in real time across Admin and Operators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fecha": { "type": "string", "maxLength": 30 },
+        "turno": { "type": "string", "enum": ["Matutino", "Vespertino", "Nocturno", "Guardia"] },
+        "creadoPor": { "type": "string", "maxLength": 120 },
+        "resumenAuto": { "type": "string", "maxLength": 4000 },
+        "notasJson": { "type": "string", "maxLength": 20000 },
+        "confirmadoPor": { "type": "string", "maxLength": 120 },
+        "confirmadoEn": { "type": "string", "maxLength": 40 },
+        "operatorAccessKey": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "fecha", "turno", "creadoPor", "resumenAuto", "notasJson", "createdAt", "updatedAt"]
+    },
+    "DailyReminder": {
+      "title": "DailyReminder",
+      "description": "Editable daily operational alert / reminder shared in real time.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceId": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "titulo": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "detalle": { "type": "string", "maxLength": 1000 },
+        "vence": { "type": "string", "maxLength": 60 },
+        "prioridad": { "type": "string", "enum": ["normal", "alta"] },
+        "creadoPor": { "type": "string", "maxLength": 120 },
+        "creadoEn": { "type": "string", "maxLength": 40 },
+        "completado": { "type": "boolean" },
+        "completadoPor": { "type": "string", "maxLength": 120 },
+        "completadoEn": { "type": "string", "maxLength": 40 },
+        "operatorAccessKey": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "workspaceId", "titulo", "detalle", "vence", "prioridad", "creadoPor", "creadoEn", "completado", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/WorkspaceConfig" },
-      "description": "Workspace branding and non-secret Google Sheets sync status."
+      "description": "Workspace branding, operational templates/SLAs, and non-secret Google Sheets sync status."
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminMember" },
@@ -328,6 +387,14 @@
     "/requirements/{reqId}": {
       "schema": { "$ref": "#/entities/Requirement" },
       "description": "Real-time shared maritime requirements and analyzed emails."
+    },
+    "/shiftHandovers/{handoverId}": {
+      "schema": { "$ref": "#/entities/ShiftHandover" },
+      "description": "Real-time shared shift handover logs."
+    },
+    "/dailyReminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/DailyReminder" },
+      "description": "Real-time shared daily operational reminders."
     },
     "/financeServices/{serviceId}": {
       "schema": { "$ref": "#/entities/FinanceService" },

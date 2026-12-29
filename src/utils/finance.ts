@@ -1,16 +1,108 @@
 import type {
   AgencyDivision,
   CurrencyCode,
+  DaStage,
   FinanceMovement,
   FinanceMovementClass,
   FinanceService,
   FinanceServiceMetrics,
   IvaRate,
+  PdaChargeItem,
+  SubagentFeeMode,
 } from '../types/iss.ts';
 
 export const FINANCE_TYPES: AgencyDivision[] = ['Charter Agent', 'Husbandry Agent'];
 export const FINANCE_CURRENCIES: CurrencyCode[] = ['USD', 'MXN'];
 export const FINANCE_IVA_RATES: IvaRate[] = ['16', '0', 'EXENTO'];
+
+export const DA_STAGES: Array<{ id: DaStage; label: string; shortLabel: string }> = [
+  { id: 'PDA_ENVIADA', label: 'PDA enviada', shortLabel: 'PDA' },
+  { id: 'ANTICIPO_RECIBIDO', label: 'Anticipo recibido', shortLabel: 'Anticipo' },
+  { id: 'EN_OPERACION', label: 'En operación', shortLabel: 'Operación' },
+  { id: 'FDA_ENVIADO', label: 'FDA enviado', shortLabel: 'FDA' },
+  { id: 'LIQUIDADO', label: 'Liquidado', shortLabel: 'Liquidado' },
+];
+
+export function computeSubagentFee(
+  agencyFee: number,
+  mode: SubagentFeeMode,
+  fixedAmount: number,
+  percentage: number
+): number {
+  if (!Number.isFinite(agencyFee) || agencyFee < 0) return 0;
+  if (mode === 'PORCENTAJE') {
+    const safePct = Number.isFinite(percentage) ? Math.max(0, Math.min(100, percentage)) : 0;
+    return finRound((agencyFee * safePct) / 100);
+  }
+  return finRound(Number.isFinite(fixedAmount) && fixedAmount > 0 ? fixedAmount : 0);
+}
+
+export interface PdaVsFdaSummary {
+  pdaPortCrew: number;
+  fdaPortCrew: number;
+  pdaAgency: number;
+  fdaAgency: number;
+  totalPda: number;
+  totalFda: number;
+  diffTotal: number;
+  diffPct: number | null;
+  verifiedCount: number;
+  totalCount: number;
+  modifiedCount: number;
+  addedCount: number;
+}
+
+export function computePdaVsFdaSummary(cargos: PdaChargeItem[] = []): PdaVsFdaSummary {
+  let pdaPortCrew = 0;
+  let fdaPortCrew = 0;
+  let pdaAgency = 0;
+  let fdaAgency = 0;
+  let verifiedCount = 0;
+  let modifiedCount = 0;
+  let addedCount = 0;
+
+  for (const c of cargos) {
+    const pda = Number.isFinite(c.montoPda) ? c.montoPda : 0;
+    const fda = Number.isFinite(c.montoFda) ? c.montoFda : 0;
+    if (c.categoria === 'AGENCY') {
+      pdaAgency += pda;
+      fdaAgency += fda;
+    } else {
+      pdaPortCrew += pda;
+      fdaPortCrew += fda;
+    }
+    if (c.verificado) verifiedCount += 1;
+    if (c.esNuevoFda) {
+      addedCount += 1;
+    } else if (Math.abs(finRound(fda - pda)) >= 0.01) {
+      modifiedCount += 1;
+    }
+  }
+
+  pdaPortCrew = finRound(pdaPortCrew);
+  fdaPortCrew = finRound(fdaPortCrew);
+  pdaAgency = finRound(pdaAgency);
+  fdaAgency = finRound(fdaAgency);
+  const totalPda = finRound(pdaPortCrew + pdaAgency);
+  const totalFda = finRound(fdaPortCrew + fdaAgency);
+  const diffTotal = finRound(totalFda - totalPda);
+  const diffPct = totalPda > 0 ? finRound((diffTotal / totalPda) * 100) : null;
+
+  return {
+    pdaPortCrew,
+    fdaPortCrew,
+    pdaAgency,
+    fdaAgency,
+    totalPda,
+    totalFda,
+    diffTotal,
+    diffPct,
+    verifiedCount,
+    totalCount: cargos.length,
+    modifiedCount,
+    addedCount,
+  };
+}
 
 export const MOVEMENT_CLASS_LABELS: Record<FinanceMovementClass, string> = {
   ANTICIPO_CLIENTE: 'Anticipo de cliente',

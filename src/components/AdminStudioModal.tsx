@@ -17,19 +17,27 @@ import {
   KeyRound,
   Copy,
   UploadCloud,
+  SlidersHorizontal,
+  Plus,
 } from 'lucide-react';
-import type { OperatorProfile, SheetsSyncConfig, SiteContentConfig } from '../types/iss.ts';
-import { DEFAULT_SITE_CONTENT } from '../data/seed.ts';
+import type {
+  OperationalConfig,
+  OperatorProfile,
+  SheetsSyncConfig,
+  SiteContentConfig,
+} from '../types/iss.ts';
+import { DEFAULT_OPERATIONAL_CONFIG, DEFAULT_SITE_CONTENT } from '../data/seed.ts';
 import { buildSpreadsheetWebUrl, extractSpreadsheetId } from '../utils/sheetsSync.ts';
 import { normalizeOperatorUsername } from '../utils/operatorCrypto.ts';
 import { Modal } from './Modal.tsx';
 
-export type AdminStudioTab = 'textos' | 'fotos' | 'usuarios' | 'sheets';
+export type AdminStudioTab = 'textos' | 'fotos' | 'usuarios' | 'sheets' | 'operacion';
 
 interface AdminStudioModalProps {
   open: boolean;
   initialTab?: AdminStudioTab;
   siteContent: SiteContentConfig;
+  operationalConfig: OperationalConfig;
   operators: OperatorProfile[];
   sheetsConfig: SheetsSyncConfig;
   isSyncingSheets: boolean;
@@ -38,6 +46,7 @@ interface AdminStudioModalProps {
   googleUserName?: string | null;
   onClose: () => void;
   onSaveSiteContent: (content: SiteContentConfig) => void;
+  onSaveOperationalConfig: (config: OperationalConfig) => void;
   onCreateOperator: (input: {
     nombre: string;
     area: string;
@@ -101,6 +110,7 @@ export function AdminStudioModal({
   open,
   initialTab = 'textos',
   siteContent,
+  operationalConfig,
   operators,
   sheetsConfig,
   isSyncingSheets,
@@ -109,6 +119,7 @@ export function AdminStudioModal({
   googleUserName,
   onClose,
   onSaveSiteContent,
+  onSaveOperationalConfig,
   onCreateOperator,
   onToggleOperator,
   onResetOperatorPasscode,
@@ -120,6 +131,9 @@ export function AdminStudioModal({
 }: AdminStudioModalProps) {
   const [tab, setTab] = useState<AdminStudioTab>(initialTab);
   const [draft, setDraft] = useState<SiteContentConfig>(siteContent);
+  const [opCfgDraft, setOpCfgDraft] = useState<OperationalConfig>(operationalConfig);
+  const [newCharterTask, setNewCharterTask] = useState('');
+  const [newHusbandryTask, setNewHusbandryTask] = useState('');
   const [spreadsheetUrlDraft, setSpreadsheetUrlDraft] = useState(sheetsConfig.spreadsheetUrl);
   const [vesselsSheetDraft, setVesselsSheetDraft] = useState(sheetsConfig.vesselsSheetName);
   const [reqSheetDraft, setReqSheetDraft] = useState(sheetsConfig.requirementsSheetName);
@@ -148,6 +162,9 @@ export function AdminStudioModal({
     if (!open) return;
     setTab(initialTab);
     setDraft(siteContent);
+    setOpCfgDraft(operationalConfig);
+    setNewCharterTask('');
+    setNewHusbandryTask('');
     setSpreadsheetUrlDraft(sheetsConfig.spreadsheetUrl);
     setVesselsSheetDraft(sheetsConfig.vesselsSheetName);
     setReqSheetDraft(sheetsConfig.requirementsSheetName);
@@ -351,6 +368,7 @@ export function AdminStudioModal({
                 { id: 'textos', label: 'Textos', icon: Type },
                 { id: 'fotos', label: 'Logo y fotos', icon: ImageIcon },
                 { id: 'usuarios', label: `Usuarios (${operators.length})`, icon: Users },
+                { id: 'operacion', label: 'Operación', icon: SlidersHorizontal },
                 { id: 'sheets', label: 'Google Sheets', icon: FileSpreadsheet },
               ] as const
             ).map((item) => {
@@ -1001,6 +1019,169 @@ export function AdminStudioModal({
                 <p className="mt-1 text-[12.5px] text-[#6e6e73] leading-relaxed">
                   Los registros creados por tus operadores quedan marcados para enviarse a tu hoja de cálculo cuando tú lo confirmes.
                 </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: EDITABLE OPERATIONAL TEMPLATES (CHECKLISTS & VESSEL ALERT WINDOW) */}
+        {tab === 'operacion' && (
+          <div className="space-y-6">
+            <p className="text-[13.5px] text-[#6e6e73]">
+              Personaliza las plantillas de checklist para Charter y Husbandry y la ventana de horas de alerta para tus escalas. Todo se sincroniza en tiempo real.
+            </p>
+
+            {/* Vessel Alert Window */}
+            <div className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] p-4">
+              <label className="block max-w-md">
+                <span className="text-[12px] font-medium text-[#6e6e73]">
+                  Ventana de alertas ETA / ETB / ETD en escalas (horas)
+                </span>
+                <input
+                  type="number"
+                  min={6}
+                  max={168}
+                  value={opCfgDraft.vesselAlertWindowHours}
+                  onChange={(e) =>
+                    setOpCfgDraft((prev) => ({
+                      ...prev,
+                      vesselAlertWindowHours: Math.max(6, Number(e.target.value) || 36),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 font-mono-num text-[13.5px]"
+                />
+              </label>
+            </div>
+
+            {/* Editable Template List Helper */}
+            {(
+              [
+                {
+                  key: 'charterChecklistTemplate' as const,
+                  title: 'Plantilla Checklist · Charter Agent',
+                  placeholder: 'Ej. Confirmar permiso de remolcadores...',
+                  draftVal: newCharterTask,
+                  setDraftVal: setNewCharterTask,
+                },
+                {
+                  key: 'husbandryChecklistTemplate' as const,
+                  title: 'Plantilla Checklist · Husbandry Agent',
+                  placeholder: 'Ej. Confirmar reserva de hotel / traslado...',
+                  draftVal: newHusbandryTask,
+                  setDraftVal: setNewHusbandryTask,
+                },
+              ]
+            ).map((section) => {
+              const list = opCfgDraft[section.key];
+              return (
+                <div
+                  key={section.key}
+                  className="rounded-2xl border border-[#e8e8ed] bg-white p-4 space-y-3"
+                >
+                  <p className="text-[13px] font-semibold text-[#1d1d1f]">
+                    {section.title} ({list.length})
+                  </p>
+                  <div className="space-y-2">
+                    {list.map((itemText, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={itemText}
+                          onChange={(e) => {
+                            const updated = [...list];
+                            updated[idx] = e.target.value;
+                            setOpCfgDraft((prev) => ({ ...prev, [section.key]: updated }));
+                          }}
+                          className="flex-1 rounded-xl border border-[#e8e8ed] bg-[#fbfbfd] px-3 py-1.5 text-[13px] text-[#1d1d1f] focus:bg-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpCfgDraft((prev) => ({
+                              ...prev,
+                              [section.key]: prev[section.key].filter((_, i) => i !== idx),
+                            }));
+                          }}
+                          aria-label="Eliminar elemento"
+                          className="text-[#86868b] hover:text-[#dc2626]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={section.draftVal}
+                      onChange={(e) => section.setDraftVal(e.target.value)}
+                      placeholder={section.placeholder}
+                      className="flex-1 rounded-xl border border-[#d2d2d7] px-3 py-1.5 text-[13px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clean = section.draftVal.trim();
+                        if (!clean) return;
+                        setOpCfgDraft((prev) => ({
+                          ...prev,
+                          [section.key]: [...prev[section.key], clean],
+                        }));
+                        section.setDraftVal('');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#1d1d1f] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-black"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Agregar
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#e8e8ed]">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpCfgDraft(DEFAULT_OPERATIONAL_CONFIG);
+                  onSaveOperationalConfig(DEFAULT_OPERATIONAL_CONFIG);
+                  setSavedToast(true);
+                  setTimeout(() => setSavedToast(false), 2200);
+                }}
+                className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#6e6e73] hover:text-[#1d1d1f]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Restaurar plantillas base
+              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-full px-4 py-2 text-[13.5px] font-medium text-[#6e6e73]"
+                >
+                  Cerrar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveOperationalConfig({
+                      charterChecklistTemplate: opCfgDraft.charterChecklistTemplate
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                      husbandryChecklistTemplate: opCfgDraft.husbandryChecklistTemplate
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                      handoverFixedBlocks: opCfgDraft.handoverFixedBlocks
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                      slaRequirementHours: opCfgDraft.slaRequirementHours,
+                      vesselAlertWindowHours: opCfgDraft.vesselAlertWindowHours,
+                    });
+                    setSavedToast(true);
+                    setTimeout(() => setSavedToast(false), 2200);
+                  }}
+                  className="rounded-full bg-[#0071e3] px-5 py-2 text-[13.5px] font-medium text-white hover:bg-[#0077ed]"
+                >
+                  Guardar configuración operativa
+                </button>
               </div>
             </div>
           </div>

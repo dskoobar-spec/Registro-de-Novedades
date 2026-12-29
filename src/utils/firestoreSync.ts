@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -14,16 +15,25 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type {
+  DailyReminder,
+  DaStage,
   FinanceMovement,
   FinanceService,
   FleetVehicle,
   FuelFill,
+  OperationalConfig,
   OperatorProfile,
   OperatorSession,
+  PdaChargeItem,
   Requirement,
+  ShiftHandover,
+  ShiftHandoverNote,
+  ShiftTurnName,
   SiteContentConfig,
+  SubagentFeeMode,
   VehicleTrip,
   Vessel,
+  VesselChecklistItem,
 } from '../types/iss.ts';
 import { auth, db } from './googleAuth.ts';
 import { normalizeVesselStatus } from './maritime.ts';
@@ -101,8 +111,31 @@ function clampStr(value: unknown, maxLen: number): string {
   return s.length > maxLen ? s.slice(0, maxLen) : s;
 }
 
+function safeParseJsonArray<T>(raw: unknown): T[] | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeParseJsonObject<T>(raw: unknown): Partial<T> | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Partial<T>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface SharedWorkspaceData {
   siteContent?: Partial<SiteContentConfig>;
+  operationalConfig?: Partial<OperationalConfig>;
   spreadsheetTitle?: string;
   vesselsSheetName?: string;
   requirementsSheetName?: string;
@@ -206,6 +239,7 @@ export function subscribeWorkspaceConfig(
             typeof d.financeDescription === 'string' ? d.financeDescription : undefined,
           footerTagline: typeof d.footerTagline === 'string' ? d.footerTagline : undefined,
         },
+        operationalConfig: safeParseJsonObject<OperationalConfig>(d.operationalConfigJson),
         spreadsheetTitle: typeof d.spreadsheetTitle === 'string' ? d.spreadsheetTitle : undefined,
         vesselsSheetName: typeof d.vesselsSheetName === 'string' ? d.vesselsSheetName : undefined,
         requirementsSheetName:
@@ -225,6 +259,7 @@ export function subscribeWorkspaceConfig(
 }
 
 function docToVessel(d: Record<string, unknown>, id: string): Vessel {
+  const parsedChecklist = safeParseJsonArray<VesselChecklistItem>(d.checklistJson);
   return {
     id: String(d.id || id),
     division: d.division === 'Husbandry Agent' ? 'Husbandry Agent' : 'Charter Agent',
@@ -246,6 +281,7 @@ function docToVessel(d: Record<string, unknown>, id: string): Vessel {
     beam: String(d.beam || ''),
     sistemaActualizado: Boolean(d.sistemaActualizado),
     bitacora: String(d.bitacora || ''),
+    checklist: parsedChecklist && parsedChecklist.length > 0 ? parsedChecklist : undefined,
     sheetRow: typeof d.sheetRow === 'number' ? d.sheetRow : undefined,
     pendingSheetsSync: Boolean(d.pendingSheetsSync),
   };
@@ -267,6 +303,39 @@ function docToRequirement(d: Record<string, unknown>, id: string): Requirement {
     tiempoRespuesta: String(d.tiempoRespuesta || ''),
     sheetRow: typeof d.sheetRow === 'number' ? d.sheetRow : undefined,
     pendingSheetsSync: Boolean(d.pendingSheetsSync),
+  };
+}
+
+const VALID_SHIFT_TURNS: ShiftTurnName[] = ['Matutino', 'Vespertino', 'Nocturno', 'Guardia'];
+
+function docToShiftHandover(d: Record<string, unknown>, id: string): ShiftHandover {
+  const turnoRaw = String(d.turno || 'Matutino') as ShiftTurnName;
+  const turno: ShiftTurnName = VALID_SHIFT_TURNS.includes(turnoRaw) ? turnoRaw : 'Matutino';
+  const notas = safeParseJsonArray<ShiftHandoverNote>(d.notasJson) ?? [];
+  return {
+    id: String(d.id || id),
+    fecha: String(d.fecha || ''),
+    turno,
+    creadoPor: String(d.creadoPor || ''),
+    resumenAuto: String(d.resumenAuto || ''),
+    notas,
+    confirmadoPor: typeof d.confirmadoPor === 'string' && d.confirmadoPor ? d.confirmadoPor : undefined,
+    confirmadoEn: typeof d.confirmadoEn === 'string' && d.confirmadoEn ? d.confirmadoEn : undefined,
+  };
+}
+
+function docToDailyReminder(d: Record<string, unknown>, id: string): DailyReminder {
+  return {
+    id: String(d.id || id),
+    titulo: String(d.titulo || ''),
+    detalle: String(d.detalle || ''),
+    vence: String(d.vence || ''),
+    prioridad: d.prioridad === 'alta' ? 'alta' : 'normal',
+    creadoPor: String(d.creadoPor || ''),
+    creadoEn: String(d.creadoEn || ''),
+    completado: Boolean(d.completado),
+    completadoPor: typeof d.completadoPor === 'string' && d.completadoPor ? d.completadoPor : undefined,
+    completadoEn: typeof d.completadoEn === 'string' && d.completadoEn ? d.completadoEn : undefined,
   };
 }
 
@@ -322,6 +391,70 @@ export function subscribeRequirements(
         }))
         .sort((a, b) => b.updatedMs - a.updatedMs)
         .map((item) => item.req);
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped as Error);
+      }
+    }
+  );
+}
+
+export function subscribeShiftHandovers(
+  onData: (handovers: ShiftHandover[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'shiftHandovers';
+  const q = query(
+    collection(db, path),
+    where('workspaceId', '==', WORKSPACE_ID),
+    limit(COLLECTION_LIMIT)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((docSnap) => ({
+          handover: docToShiftHandover(docSnap.data(), docSnap.id),
+          createdMs: (docSnap.data().createdAt as Timestamp | undefined)?.toMillis?.() ?? 0,
+        }))
+        .sort((a, b) => b.createdMs - a.createdMs)
+        .map((item) => item.handover);
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped as Error);
+      }
+    }
+  );
+}
+
+export function subscribeDailyReminders(
+  onData: (reminders: DailyReminder[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'dailyReminders';
+  const q = query(
+    collection(db, path),
+    where('workspaceId', '==', WORKSPACE_ID),
+    limit(COLLECTION_LIMIT)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((docSnap) => ({
+          reminder: docToDailyReminder(docSnap.data(), docSnap.id),
+          createdMs: (docSnap.data().createdAt as Timestamp | undefined)?.toMillis?.() ?? 0,
+        }))
+        .sort((a, b) => b.createdMs - a.createdMs)
+        .map((item) => item.reminder);
       onData(items);
     },
     (error) => {
@@ -492,6 +625,14 @@ export function subscribeOperatorsAdmin(
   );
 }
 
+const VALID_DA_STAGES: DaStage[] = [
+  'PDA_ENVIADA',
+  'ANTICIPO_RECIBIDO',
+  'EN_OPERACION',
+  'FDA_ENVIADO',
+  'LIQUIDADO',
+];
+
 export function subscribeFinanceServicesAdmin(
   onData: (services: FinanceService[]) => void,
   onError?: (err: Error) => void
@@ -507,6 +648,15 @@ export function subscribeFinanceServicesAdmin(
     (snap) => {
       const items = snap.docs.map((docSnap) => {
         const d = docSnap.data();
+        const etapaRaw = typeof d.etapaDa === 'string' ? (d.etapaDa as DaStage) : undefined;
+        const etapaDa = etapaRaw && VALID_DA_STAGES.includes(etapaRaw) ? etapaRaw : undefined;
+        const subagenteModo: SubagentFeeMode | undefined =
+          d.subagenteModo === 'PORCENTAJE'
+            ? 'PORCENTAJE'
+            : d.subagenteModo === 'FIJO'
+              ? 'FIJO'
+              : undefined;
+        const cargosPda = safeParseJsonArray<PdaChargeItem>(d.cargosPdaJson);
         return {
           id: String(d.id || docSnap.id),
           creado: String(d.creado || ''),
@@ -528,6 +678,19 @@ export function subscribeFinanceServicesAdmin(
             d.estadoAnticipoInicial === 'ANULADO' ? 'ANULADO' : 'ACTIVO',
           notaAnticipoInicial: String(d.notaAnticipoInicial || ''),
           margenSubagente: Number(d.margenSubagente || 0),
+          pdaRef: typeof d.pdaRef === 'string' ? d.pdaRef : undefined,
+          pdaRevision: typeof d.pdaRevision === 'string' ? d.pdaRevision : undefined,
+          fdaRef: typeof d.fdaRef === 'string' ? d.fdaRef : undefined,
+          proposito: typeof d.proposito === 'string' ? d.proposito : undefined,
+          pdaFecha: typeof d.pdaFecha === 'string' ? d.pdaFecha : undefined,
+          portStay: typeof d.portStay === 'string' ? d.portStay : undefined,
+          etapaDa,
+          tieneSubagente: typeof d.tieneSubagente === 'boolean' ? d.tieneSubagente : undefined,
+          subagenteNombre: typeof d.subagenteNombre === 'string' ? d.subagenteNombre : undefined,
+          subagenteModo,
+          subagentePorcentaje:
+            typeof d.subagentePorcentaje === 'number' ? d.subagentePorcentaje : undefined,
+          cargosPda: cargosPda && cargosPda.length > 0 ? cargosPda : undefined,
         } as FinanceService;
       });
       onData(items);
@@ -593,9 +756,11 @@ export function subscribeFinanceMovementsAdmin(
 export async function refreshOperationalSnapshot(): Promise<{
   vessels: Vessel[];
   requirements: Requirement[];
+  shiftHandovers: ShiftHandover[];
+  dailyReminders: DailyReminder[];
 }> {
   try {
-    const [vesselSnap, reqSnap] = await Promise.all([
+    const [vesselSnap, reqSnap, handoverSnap, reminderSnap] = await Promise.all([
       getDocs(
         query(
           collection(db, 'vessels'),
@@ -610,14 +775,42 @@ export async function refreshOperationalSnapshot(): Promise<{
           limit(COLLECTION_LIMIT)
         )
       ),
+      getDocs(
+        query(
+          collection(db, 'shiftHandovers'),
+          where('workspaceId', '==', WORKSPACE_ID),
+          limit(COLLECTION_LIMIT)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, 'dailyReminders'),
+          where('workspaceId', '==', WORKSPACE_ID),
+          limit(COLLECTION_LIMIT)
+        )
+      ),
     ]);
 
     return {
       vessels: vesselSnap.docs.map((d) => docToVessel(d.data(), d.id)),
       requirements: reqSnap.docs.map((d) => docToRequirement(d.data(), d.id)),
+      shiftHandovers: handoverSnap.docs
+        .map((d) => ({
+          item: docToShiftHandover(d.data(), d.id),
+          createdMs: (d.data().createdAt as Timestamp | undefined)?.toMillis?.() ?? 0,
+        }))
+        .sort((a, b) => b.createdMs - a.createdMs)
+        .map((x) => x.item),
+      dailyReminders: reminderSnap.docs
+        .map((d) => ({
+          item: docToDailyReminder(d.data(), d.id),
+          createdMs: (d.data().createdAt as Timestamp | undefined)?.toMillis?.() ?? 0,
+        }))
+        .sort((a, b) => b.createdMs - a.createdMs)
+        .map((x) => x.item),
     };
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'vessels|requirements');
+    handleFirestoreError(err, OperationType.LIST, 'vessels|requirements|shiftHandovers|dailyReminders');
   }
 }
 
@@ -652,6 +845,7 @@ function buildVesselPayload(
     beam: clampStr(vessel.beam, 40),
     sistemaActualizado: Boolean(vessel.sistemaActualizado),
     bitacora: clampStr(vessel.bitacora, 20000),
+    checklistJson: clampStr(JSON.stringify(vessel.checklist || []), 20000),
     pendingSheetsSync: actor.pendingSheetsSync ?? Boolean(vessel.pendingSheetsSync),
     updatedBy: clampStr(actor.updatedBy || 'ISS', 120),
     createdAt: existingCreatedAt ?? serverTimestamp(),
@@ -779,7 +973,15 @@ export async function bulkSyncSheetsPullToFirestore(
   ]);
 
   const existingVesselCreated = new Map<string, unknown>();
-  existingVesselSnap.forEach((d) => existingVesselCreated.set(d.id, d.data().createdAt));
+  const existingVesselChecklist = new Map<string, VesselChecklistItem[]>();
+  existingVesselSnap.forEach((d) => {
+    const data = d.data();
+    existingVesselCreated.set(d.id, data.createdAt);
+    const parsed = safeParseJsonArray<VesselChecklistItem>(data.checklistJson);
+    if (parsed && parsed.length > 0) {
+      existingVesselChecklist.set(d.id, parsed);
+    }
+  });
 
   const existingReqCreated = new Map<string, unknown>();
   const existingReqMeta = new Map<string, { buque: string; puerto: string }>();
@@ -796,9 +998,13 @@ export async function bulkSyncSheetsPullToFirestore(
 
   for (const v of vessels) {
     const id = sanitizeDocId(v.id, 'SH-VES');
+    const mergedVessel: Vessel = {
+      ...v,
+      checklist: v.checklist ?? existingVesselChecklist.get(id),
+    };
     ops.push({
       ref: doc(db, 'vessels', id),
-      payload: buildVesselPayload(v, id, actor, existingVesselCreated.get(id) ?? null),
+      payload: buildVesselPayload(mergedVessel, id, actor, existingVesselCreated.get(id) ?? null),
     });
   }
 
@@ -845,7 +1051,8 @@ export async function saveWorkspaceConfigToFirestore(
     requirementsSheetName?: string;
     lastSyncAt?: string;
     lastSyncMessage?: string;
-  }
+  },
+  operationalConfig?: OperationalConfig
 ): Promise<void> {
   const path = `workspaces/${WORKSPACE_ID}`;
   const payload: Record<string, unknown> = {
@@ -893,10 +1100,109 @@ export async function saveWorkspaceConfigToFirestore(
     }
   }
 
+  if (operationalConfig) {
+    payload.operationalConfigJson = clampStr(JSON.stringify(operationalConfig), 16000);
+  }
+
   try {
     await setDoc(doc(db, 'workspaces', WORKSPACE_ID), payload, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Shift Handovers & Daily Reminders (Real-Time Operational Desk)
+// ---------------------------------------------------------------------------
+export async function saveShiftHandoverToFirestore(
+  handover: ShiftHandover,
+  actor: WriteActorContext
+): Promise<void> {
+  const id = sanitizeDocId(handover.id, 'HO');
+  const path = `shiftHandovers/${id}`;
+  const ref = doc(db, 'shiftHandovers', id);
+  try {
+    const existingSnap = await getDoc(ref);
+    const existingCreatedAt = existingSnap.exists() ? existingSnap.data().createdAt : null;
+    const payload: Record<string, unknown> = {
+      id,
+      workspaceId: WORKSPACE_ID,
+      fecha: clampStr(handover.fecha, 30),
+      turno: VALID_SHIFT_TURNS.includes(handover.turno) ? handover.turno : 'Matutino',
+      creadoPor: clampStr(handover.creadoPor || actor.updatedBy || 'Operaciones ISS', 120),
+      resumenAuto: clampStr(handover.resumenAuto, 4000),
+      notasJson: clampStr(JSON.stringify(handover.notas || []), 20000),
+      createdAt: existingCreatedAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (handover.confirmadoPor) {
+      payload.confirmadoPor = clampStr(handover.confirmadoPor, 120);
+    }
+    if (handover.confirmadoEn) {
+      payload.confirmadoEn = clampStr(handover.confirmadoEn, 40);
+    }
+    if (!actor.isAdmin && actor.operatorAccessKey) {
+      payload.operatorAccessKey = actor.operatorAccessKey;
+    }
+    await setDoc(ref, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteShiftHandoverFromFirestore(handoverId: string): Promise<void> {
+  const id = sanitizeDocId(handoverId, 'HO');
+  try {
+    await deleteDoc(doc(db, 'shiftHandovers', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `shiftHandovers/${id}`);
+  }
+}
+
+export async function saveDailyReminderToFirestore(
+  reminder: DailyReminder,
+  actor: WriteActorContext
+): Promise<void> {
+  const id = sanitizeDocId(reminder.id, 'REM');
+  const path = `dailyReminders/${id}`;
+  const ref = doc(db, 'dailyReminders', id);
+  try {
+    const existingSnap = await getDoc(ref);
+    const existingCreatedAt = existingSnap.exists() ? existingSnap.data().createdAt : null;
+    const payload: Record<string, unknown> = {
+      id,
+      workspaceId: WORKSPACE_ID,
+      titulo: clampStr(reminder.titulo, 240),
+      detalle: clampStr(reminder.detalle, 1000),
+      vence: clampStr(reminder.vence, 60),
+      prioridad: reminder.prioridad === 'alta' ? 'alta' : 'normal',
+      creadoPor: clampStr(reminder.creadoPor || actor.updatedBy || 'Operaciones ISS', 120),
+      creadoEn: clampStr(reminder.creadoEn, 40),
+      completado: Boolean(reminder.completado),
+      createdAt: existingCreatedAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (reminder.completadoPor !== undefined) {
+      payload.completadoPor = clampStr(reminder.completadoPor, 120);
+    }
+    if (reminder.completadoEn !== undefined) {
+      payload.completadoEn = clampStr(reminder.completadoEn, 40);
+    }
+    if (!actor.isAdmin && actor.operatorAccessKey) {
+      payload.operatorAccessKey = actor.operatorAccessKey;
+    }
+    await setDoc(ref, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteDailyReminderFromFirestore(reminderId: string): Promise<void> {
+  const id = sanitizeDocId(reminderId, 'REM');
+  try {
+    await deleteDoc(doc(db, 'dailyReminders', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `dailyReminders/${id}`);
   }
 }
 
@@ -1064,28 +1370,55 @@ export async function deleteOperatorAccount(op: OperatorProfile): Promise<void> 
 // ---------------------------------------------------------------------------
 export async function saveFinanceServiceToFirestore(service: FinanceService): Promise<void> {
   const id = sanitizeDocId(service.id, 'FIN');
+  const payload: Record<string, unknown> = {
+    id,
+    workspaceId: WORKSPACE_ID,
+    creado: clampStr(service.creado, 30),
+    tipo: clampStr(service.tipo, 40),
+    buque: clampStr(service.buque, 160),
+    puerto: clampStr(service.puerto, 120),
+    cliente: clampStr(service.cliente, 160),
+    job: clampStr(service.job, 80),
+    moneda: service.moneda === 'MXN' ? 'MXN' : 'USD',
+    venta: Number(service.venta || 0),
+    honorarios: Number(service.honorarios || 0),
+    estado: service.estado,
+    notas: clampStr(service.notas, 4000),
+    ivaVenta: service.ivaVenta,
+    anticipoInicial: Number(service.anticipoInicial || 0),
+    estadoAnticipoInicial: service.estadoAnticipoInicial,
+    notaAnticipoInicial: clampStr(service.notaAnticipoInicial, 1000),
+    margenSubagente: Number(service.margenSubagente || 0),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (service.pdaRef !== undefined) payload.pdaRef = clampStr(service.pdaRef, 120);
+  if (service.pdaRevision !== undefined) payload.pdaRevision = clampStr(service.pdaRevision, 20);
+  if (service.fdaRef !== undefined) payload.fdaRef = clampStr(service.fdaRef, 120);
+  if (service.proposito !== undefined) payload.proposito = clampStr(service.proposito, 240);
+  if (service.pdaFecha !== undefined) payload.pdaFecha = clampStr(service.pdaFecha, 40);
+  if (service.portStay !== undefined) payload.portStay = clampStr(service.portStay, 80);
+  if (service.etapaDa && VALID_DA_STAGES.includes(service.etapaDa)) {
+    payload.etapaDa = service.etapaDa;
+  }
+  if (typeof service.tieneSubagente === 'boolean') {
+    payload.tieneSubagente = service.tieneSubagente;
+  }
+  if (service.subagenteNombre !== undefined) {
+    payload.subagenteNombre = clampStr(service.subagenteNombre, 160);
+  }
+  if (service.subagenteModo === 'FIJO' || service.subagenteModo === 'PORCENTAJE') {
+    payload.subagenteModo = service.subagenteModo;
+  }
+  if (typeof service.subagentePorcentaje === 'number' && Number.isFinite(service.subagentePorcentaje)) {
+    payload.subagentePorcentaje = service.subagentePorcentaje;
+  }
+  if (Array.isArray(service.cargosPda)) {
+    payload.cargosPdaJson = clampStr(JSON.stringify(service.cargosPda), 32000);
+  }
+
   try {
-    await setDoc(doc(db, 'financeServices', id), {
-      id,
-      workspaceId: WORKSPACE_ID,
-      creado: clampStr(service.creado, 30),
-      tipo: clampStr(service.tipo, 40),
-      buque: clampStr(service.buque, 160),
-      puerto: clampStr(service.puerto, 120),
-      cliente: clampStr(service.cliente, 160),
-      job: clampStr(service.job, 80),
-      moneda: service.moneda === 'MXN' ? 'MXN' : 'USD',
-      venta: Number(service.venta || 0),
-      honorarios: Number(service.honorarios || 0),
-      estado: service.estado,
-      notas: clampStr(service.notas, 4000),
-      ivaVenta: service.ivaVenta,
-      anticipoInicial: Number(service.anticipoInicial || 0),
-      estadoAnticipoInicial: service.estadoAnticipoInicial,
-      notaAnticipoInicial: clampStr(service.notaAnticipoInicial, 1000),
-      margenSubagente: Number(service.margenSubagente || 0),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'financeServices', id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `financeServices/${id}`);
   }

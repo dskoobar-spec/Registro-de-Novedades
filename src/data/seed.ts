@@ -1,9 +1,38 @@
 import type {
   IssAppState,
+  OperationalConfig,
   OperatorProfile,
   SheetsSyncConfig,
   SiteContentConfig,
 } from '../types/iss.ts';
+
+export const DEFAULT_OPERATIONAL_CONFIG: OperationalConfig = {
+  charterChecklistTemplate: [
+    'PDA enviada y confirmada por cliente',
+    'Anticipo / fondos recibidos o en trámite',
+    'Aviso de arribo a Capitanía y Migración (INM)',
+    'Confirmación de pilotos, remolcadores y lancha',
+    'Manifiesto electrónico / Aduana transmitido',
+    'SOF / Documentación de zarpe completa',
+    'Cierre de gastos para FDA',
+  ],
+  husbandryChecklistTemplate: [
+    'PDA / cotización aprobada por armador',
+    'Lista de tripulantes / pasaportes verificados',
+    'Permisos INM / Shore Pass gestionados',
+    'Transporte local y traslados aeropuerto confirmados',
+    'Lancha / embarque o desembarque coordinado',
+    'Evidencia fotográfica / recibos firmados',
+    'Cierre de soportes para FDA',
+  ],
+  handoverFixedBlocks: [
+    'Revisar buques con ETA/ETB/ETD próximo o TBC',
+    'Validar correos y requerimientos sin respuesta reciente',
+    'Confirmar servicios de lancha, transporte y permisos INM del día',
+  ],
+  slaRequirementHours: 6,
+  vesselAlertWindowHours: 36,
+};
 
 export const DEFAULT_SHEETS_CONFIG: SheetsSyncConfig = {
   spreadsheetUrl: '',
@@ -54,10 +83,13 @@ export const DEFAULT_OPERATORS: OperatorProfile[] = [];
 
 export const SEED_DATA: IssAppState = {
   siteContent: DEFAULT_SITE_CONTENT,
+  operationalConfig: DEFAULT_OPERATIONAL_CONFIG,
   operators: DEFAULT_OPERATORS,
   sheetsConfig: DEFAULT_SHEETS_CONFIG,
   vessels: [],
   requirements: [],
+  shiftHandovers: [],
+  dailyReminders: [],
   financeServices: [],
   financeMovements: [],
   vehicles: [],

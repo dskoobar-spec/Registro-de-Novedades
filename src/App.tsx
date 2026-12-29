@@ -8,6 +8,7 @@ import type {
   FleetVehicle,
   FuelFill,
   IssAppState,
+  OperationalConfig,
   OperatorProfile,
   OperatorSession,
   Requirement,
@@ -18,6 +19,7 @@ import type {
   Vessel,
 } from './types/iss.ts';
 import {
+  DEFAULT_OPERATIONAL_CONFIG,
   DEFAULT_SHEETS_CONFIG,
   DEFAULT_SITE_CONTENT,
   SEED_DATA,
@@ -187,6 +189,9 @@ export default function App() {
   const siteContentRef = useRef(state.siteContent);
   siteContentRef.current = state.siteContent;
 
+  const operationalConfigRef = useRef(state.operationalConfig);
+  operationalConfigRef.current = state.operationalConfig;
+
   const accessTokenRef = useRef(accessToken);
   accessTokenRef.current = accessToken;
 
@@ -288,6 +293,26 @@ export default function App() {
             ),
             logoImage: shared.siteContent?.logoImage || prev.siteContent.logoImage || DEFAULT_SITE_CONTENT.logoImage,
           },
+          operationalConfig: shared.operationalConfig
+            ? {
+                ...DEFAULT_OPERATIONAL_CONFIG,
+                ...prev.operationalConfig,
+                ...shared.operationalConfig,
+                charterChecklistTemplate: Array.isArray(
+                  shared.operationalConfig.charterChecklistTemplate
+                )
+                  ? shared.operationalConfig.charterChecklistTemplate
+                  : prev.operationalConfig.charterChecklistTemplate,
+                husbandryChecklistTemplate: Array.isArray(
+                  shared.operationalConfig.husbandryChecklistTemplate
+                )
+                  ? shared.operationalConfig.husbandryChecklistTemplate
+                  : prev.operationalConfig.husbandryChecklistTemplate,
+                handoverFixedBlocks: Array.isArray(shared.operationalConfig.handoverFixedBlocks)
+                  ? shared.operationalConfig.handoverFixedBlocks
+                  : prev.operationalConfig.handoverFixedBlocks,
+              }
+            : prev.operationalConfig,
           sheetsConfig: {
             ...prev.sheetsConfig,
             spreadsheetTitle: shared.spreadsheetTitle || prev.sheetsConfig.spreadsheetTitle,
@@ -774,9 +799,21 @@ export default function App() {
   const handleSaveSiteContent = (siteContent: SiteContentConfig) => {
     if (!isAdminAccount || !permissions.canEditSiteContent) return;
     setState((prev) => ({ ...prev, siteContent }));
-    void saveWorkspaceConfigToFirestore(siteContent).catch((err) => {
-      console.error('Failed to save workspace config:', err);
-    });
+    void saveWorkspaceConfigToFirestore(siteContent, undefined, operationalConfigRef.current).catch(
+      (err) => {
+        console.error('Failed to save workspace config:', err);
+      }
+    );
+  };
+
+  const handleSaveOperationalConfig = (operationalConfig: OperationalConfig) => {
+    if (!isAdminAccount || !permissions.canEditSiteContent) return;
+    setState((prev) => ({ ...prev, operationalConfig }));
+    void saveWorkspaceConfigToFirestore(siteContentRef.current, undefined, operationalConfig).catch(
+      (err) => {
+        console.error('Failed to save operational config:', err);
+      }
+    );
   };
 
   const handleSaveSheetsConfig = (sheetsConfig: SheetsSyncConfig) => {
@@ -1136,9 +1173,9 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleJumpToRequirements = (vesselName: string) => {
+  const handleJumpToRequirements = (searchQuery?: string) => {
     setSelectedVesselId(null);
-    setReqInitialSearch(vesselName);
+    setReqInitialSearch(searchQuery || '');
     setActiveSection('requerimientos');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1237,6 +1274,7 @@ export default function App() {
           <HomeView
             vessels={state.vessels}
             requirements={state.requirements}
+            operationalConfig={state.operationalConfig}
             financeServices={state.financeServices}
             financeMovements={state.financeMovements}
             siteContent={state.siteContent}
@@ -1393,6 +1431,7 @@ export default function App() {
       <VesselDrawer
         vessel={selectedVessel}
         requirements={state.requirements}
+        operationalConfig={state.operationalConfig}
         permissions={permissions}
         activeOperatorName={activeOperatorName}
         logoImage={state.siteContent.logoImage}
@@ -1400,6 +1439,9 @@ export default function App() {
         onUpdateVessel={handleUpdateVessel}
         onCreateFinanceFromVessel={handleCreateFinanceFromVessel}
         onJumpToRequirements={handleJumpToRequirements}
+        onOpenOperationalConfig={
+          isAdminAccount ? () => handleOpenAdminStudio('operacion') : undefined
+        }
       />
 
       {/* Global Maritime Email Analyzer Modal */}
@@ -1434,12 +1476,13 @@ export default function App() {
         onSignOut={() => void handleSignOut()}
       />
 
-      {/* Admin CMS Studio Modal (Texts, Logo & Photos, Users, Google Sheets — Admin Only) */}
+      {/* Admin CMS Studio Modal (Texts, Logo & Photos, Users, Google Sheets, Operación — Admin Only) */}
       {isAdminAccount && (
         <AdminStudioModal
           open={adminStudioOpen && permissions.canEditSiteContent}
           initialTab={adminStudioTab}
           siteContent={state.siteContent}
+          operationalConfig={state.operationalConfig}
           operators={state.operators}
           sheetsConfig={state.sheetsConfig}
           isSyncingSheets={isSyncingSheets}
@@ -1448,6 +1491,7 @@ export default function App() {
           googleUserName={adminUser?.displayName}
           onClose={() => setAdminStudioOpen(false)}
           onSaveSiteContent={handleSaveSiteContent}
+          onSaveOperationalConfig={handleSaveOperationalConfig}
           onCreateOperator={handleCreateOperator}
           onToggleOperator={handleToggleOperator}
           onResetOperatorPasscode={handleResetOperatorPasscode}

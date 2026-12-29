@@ -66,6 +66,10 @@ service cloud.firestore {
       return !(field in data) || (data[field] is number);
     }
 
+    function isOptionalBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
     // -------------------------------------------------------------------------
     // Standalone Validation Blueprints (Anti-Update-Gap)
     // -------------------------------------------------------------------------
@@ -79,7 +83,7 @@ service cloud.firestore {
           'husbandryDescription', 'husbandryImage', 'financeTag', 'financeTitle',
           'financeDescription', 'footerTagline', 'spreadsheetTitle',
           'vesselsSheetName', 'requirementsSheetName', 'lastSyncAt',
-          'lastSyncMessage', 'updatedAt'
+          'lastSyncMessage', 'operationalConfigJson', 'updatedAt'
         ])
         && data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120
         && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 160
@@ -109,6 +113,7 @@ service cloud.firestore {
         && isOptionalString(data, 'requirementsSheetName', 120)
         && isOptionalString(data, 'lastSyncAt', 40)
         && isOptionalString(data, 'lastSyncMessage', 400)
+        && isOptionalString(data, 'operationalConfigJson', 16000)
         && data.updatedAt == request.time;
     }
 
@@ -164,7 +169,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'workspaceId', 'division', 'buque', 'puerto', 'terminal', 'estatus',
           'operacion', 'cantidad', 'eta', 'etb', 'etd', 'job', 'daDesk', 'anticipo',
-          'imo', 'grt', 'loa', 'beam', 'sistemaActualizado', 'bitacora',
+          'imo', 'grt', 'loa', 'beam', 'sistemaActualizado', 'bitacora', 'checklistJson',
           'sheetRow', 'pendingSheetsSync', 'operatorAccessKey', 'updatedBy', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -188,6 +193,7 @@ service cloud.firestore {
         && data.beam is string && data.beam.size() <= 40
         && data.sistemaActualizado is bool
         && data.bitacora is string && data.bitacora.size() <= 20000
+        && isOptionalString(data, 'checklistJson', 20000)
         && isOptionalNumber(data, 'sheetRow')
         && data.pendingSheetsSync is bool
         && isOptionalString(data, 'operatorAccessKey', 64)
@@ -238,7 +244,9 @@ service cloud.firestore {
           'id', 'workspaceId', 'creado', 'tipo', 'buque', 'puerto', 'cliente',
           'job', 'moneda', 'venta', 'honorarios', 'estado', 'notas', 'ivaVenta',
           'anticipoInicial', 'estadoAnticipoInicial', 'notaAnticipoInicial',
-          'margenSubagente', 'updatedAt'
+          'margenSubagente', 'pdaRef', 'pdaRevision', 'fdaRef', 'proposito',
+          'pdaFecha', 'portStay', 'etapaDa', 'tieneSubagente', 'subagenteNombre',
+          'subagenteModo', 'subagentePorcentaje', 'cargosPdaJson', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidWorkspaceId(data.workspaceId)
@@ -258,6 +266,18 @@ service cloud.firestore {
         && data.estadoAnticipoInicial in ['ACTIVO', 'ANULADO']
         && data.notaAnticipoInicial is string && data.notaAnticipoInicial.size() <= 1000
         && data.margenSubagente is number
+        && isOptionalString(data, 'pdaRef', 120)
+        && isOptionalString(data, 'pdaRevision', 20)
+        && isOptionalString(data, 'fdaRef', 120)
+        && isOptionalString(data, 'proposito', 240)
+        && isOptionalString(data, 'pdaFecha', 40)
+        && isOptionalString(data, 'portStay', 80)
+        && (!('etapaDa' in data) || data.etapaDa in ['PDA_ENVIADA', 'ANTICIPO_RECIBIDO', 'EN_OPERACION', 'FDA_ENVIADO', 'LIQUIDADO'])
+        && isOptionalBool(data, 'tieneSubagente')
+        && isOptionalString(data, 'subagenteNombre', 160)
+        && (!('subagenteModo' in data) || data.subagenteModo in ['FIJO', 'PORCENTAJE'])
+        && isOptionalNumber(data, 'subagentePorcentaje')
+        && isOptionalString(data, 'cargosPdaJson', 32000)
         && data.updatedAt == request.time;
     }
 
@@ -366,6 +386,54 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidShiftHandover(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'fecha', 'turno', 'creadoPor', 'resumenAuto',
+          'notasJson', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'fecha', 'turno', 'creadoPor', 'resumenAuto',
+          'notasJson', 'confirmadoPor', 'confirmadoEn', 'operatorAccessKey',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidWorkspaceId(data.workspaceId)
+        && data.fecha is string && data.fecha.size() <= 30
+        && data.turno in ['Matutino', 'Vespertino', 'Nocturno', 'Guardia']
+        && data.creadoPor is string && data.creadoPor.size() <= 120
+        && data.resumenAuto is string && data.resumenAuto.size() <= 4000
+        && data.notasJson is string && data.notasJson.size() <= 20000
+        && isOptionalString(data, 'confirmadoPor', 120)
+        && isOptionalString(data, 'confirmadoEn', 40)
+        && isOptionalString(data, 'operatorAccessKey', 64)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDailyReminder(data) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'titulo', 'detalle', 'vence', 'prioridad',
+          'creadoPor', 'creadoEn', 'completado', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'workspaceId', 'titulo', 'detalle', 'vence', 'prioridad',
+          'creadoPor', 'creadoEn', 'completado', 'completadoPor', 'completadoEn',
+          'operatorAccessKey', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidWorkspaceId(data.workspaceId)
+        && data.titulo is string && data.titulo.size() >= 1 && data.titulo.size() <= 240
+        && data.detalle is string && data.detalle.size() <= 1000
+        && data.vence is string && data.vence.size() <= 60
+        && data.prioridad in ['normal', 'alta']
+        && data.creadoPor is string && data.creadoPor.size() <= 120
+        && data.creadoEn is string && data.creadoEn.size() <= 40
+        && data.completado is bool
+        && isOptionalString(data, 'completadoPor', 120)
+        && isOptionalString(data, 'completadoEn', 40)
+        && isOptionalString(data, 'operatorAccessKey', 64)
+        && data.updatedAt == request.time;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -436,9 +504,10 @@ service cloud.firestore {
             && incoming().keys().hasAny(['operatorAccessKey'])
             && hasActiveOperatorKey(incoming().operatorAccessKey)
             && incoming().bitacora.size() >= existing().bitacora.size()
+            && (!('checklistJson' in existing()) || ('checklistJson' in incoming() && incoming().checklistJson.size() >= existing().checklistJson.size()))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'estatus', 'eta', 'etb', 'etd', 'job', 'anticipo',
-              'sistemaActualizado', 'bitacora', 'pendingSheetsSync',
+              'sistemaActualizado', 'bitacora', 'checklistJson', 'pendingSheetsSync',
               'operatorAccessKey', 'updatedBy', 'updatedAt'
             ])
           )
@@ -482,6 +551,63 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(reqId) && isAdmin();
+    }
+
+    // Real-time Shift Handovers (Admin full CRUD; Operators create, append notes, confirm receipt)
+    match /shiftHandovers/{handoverId} {
+      allow get: if isValidId(handoverId) && existing().workspaceId == 'iss_main';
+      allow list: if existing().workspaceId == 'iss_main';
+      allow create: if isValidId(handoverId)
+        && isValidShiftHandover(incoming())
+        && incoming().id == handoverId
+        && incoming().createdAt == request.time
+        && isAuthorizedOperationalWrite();
+      allow update: if isValidId(handoverId)
+        && isValidShiftHandover(incoming())
+        && incoming().id == existing().id
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            incoming().keys().hasAny(['operatorAccessKey'])
+            && hasActiveOperatorKey(incoming().operatorAccessKey)
+            && incoming().notasJson.size() >= existing().notasJson.size()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'notasJson', 'confirmadoPor', 'confirmadoEn', 'operatorAccessKey', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(handoverId) && isAdmin();
+    }
+
+    // Real-time Daily Reminders (Admin full CRUD; Operators create and mark open reminders completed)
+    match /dailyReminders/{reminderId} {
+      allow get: if isValidId(reminderId) && existing().workspaceId == 'iss_main';
+      allow list: if existing().workspaceId == 'iss_main';
+      allow create: if isValidId(reminderId)
+        && isValidDailyReminder(incoming())
+        && incoming().id == reminderId
+        && incoming().createdAt == request.time
+        && isAuthorizedOperationalWrite();
+      allow update: if isValidId(reminderId)
+        && isValidDailyReminder(incoming())
+        && incoming().id == existing().id
+        && incoming().workspaceId == existing().workspaceId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().completado == false
+            && incoming().completado == true
+            && incoming().keys().hasAny(['operatorAccessKey'])
+            && hasActiveOperatorKey(incoming().operatorAccessKey)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'completado', 'completadoPor', 'completadoEn', 'operatorAccessKey', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(reminderId) && isAdmin();
     }
 
     // Admin-only Finance Services

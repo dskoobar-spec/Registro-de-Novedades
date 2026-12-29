@@ -1,13 +1,35 @@
 import React, { useEffect, useState } from 'react';
-import { X, Anchor, FileText, Clock, PlusCircle, ArrowUpRight, Check, MessageSquarePlus } from 'lucide-react';
-import type { Requirement, Vessel, VesselStatus } from '../types/iss.ts';
+import {
+  X,
+  Anchor,
+  FileText,
+  Clock,
+  PlusCircle,
+  ArrowUpRight,
+  Check,
+  MessageSquarePlus,
+  CheckSquare,
+  Square,
+  Plus,
+  Trash2,
+  Settings2,
+} from 'lucide-react';
+import type {
+  OperationalConfig,
+  Requirement,
+  Vessel,
+  VesselChecklistItem,
+  VesselStatus,
+} from '../types/iss.ts';
 import type { RolePermissions } from '../utils/permissions.ts';
 import { VESSEL_STAGES, calculateCharterTimings, formatBitacoraStamp } from '../utils/maritime.ts';
+import { getChecklistProgress, getEffectiveVesselChecklist } from '../utils/operations.ts';
 import { VesselStageTrack } from './VesselStageTrack.tsx';
 
 interface VesselDrawerProps {
   vessel: Vessel | null;
   requirements: Requirement[];
+  operationalConfig: OperationalConfig;
   permissions: RolePermissions;
   activeOperatorName?: string;
   logoImage?: string;
@@ -15,6 +37,7 @@ interface VesselDrawerProps {
   onUpdateVessel: (updated: Vessel) => void;
   onCreateFinanceFromVessel: (vessel: Vessel) => void;
   onJumpToRequirements: (vesselName: string) => void;
+  onOpenOperationalConfig?: () => void;
 }
 
 const STATUSES: VesselStatus[] = VESSEL_STAGES;
@@ -22,6 +45,7 @@ const STATUSES: VesselStatus[] = VESSEL_STAGES;
 export function VesselDrawer({
   vessel,
   requirements,
+  operationalConfig,
   permissions,
   activeOperatorName,
   logoImage,
@@ -29,8 +53,9 @@ export function VesselDrawer({
   onUpdateVessel,
   onCreateFinanceFromVessel,
   onJumpToRequirements,
+  onOpenOperationalConfig,
 }: VesselDrawerProps) {
-  const [tab, setTab] = useState<'operacion' | 'bitacora' | 'requerimientos'>('operacion');
+  const [tab, setTab] = useState<'operacion' | 'checklist' | 'bitacora' | 'requerimientos'>('operacion');
   const [estatus, setEstatus] = useState<VesselStatus>('Nominado');
   const [eta, setEta] = useState('');
   const [etb, setEtb] = useState('');
@@ -39,6 +64,8 @@ export function VesselDrawer({
   const [anticipo, setAnticipo] = useState('');
   const [sistemaActualizado, setSistemaActualizado] = useState(false);
   const [notaBitacora, setNotaBitacora] = useState('');
+  const [newTaskLabel, setNewTaskLabel] = useState('');
+  const [newTaskNote, setNewTaskNote] = useState('');
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
@@ -93,6 +120,61 @@ export function VesselDrawer({
       : permissions.role === 'admin'
         ? '(Admin) '
         : '';
+
+  const effectiveChecklist = getEffectiveVesselChecklist(vessel, operationalConfig);
+  const checklistProgress = getChecklistProgress(effectiveChecklist);
+  const actorDisplayName =
+    activeOperatorName || (permissions.role === 'admin' ? 'Administrador' : 'Operaciones ISS');
+
+  const handleToggleChecklistItem = (item: VesselChecklistItem) => {
+    if (!canUpdateThisVessel) return;
+    // Operators are strictly additive (cannot uncheck already completed tasks)
+    if (!permissions.canEditExistingRecords && item.done) return;
+    const nextDone = !item.done;
+    const stamp = formatBitacoraStamp(new Date());
+    const nextList = effectiveChecklist.map((it) =>
+      it.id === item.id
+        ? {
+            ...it,
+            done: nextDone,
+            doneBy: nextDone ? actorDisplayName : undefined,
+            doneAt: nextDone ? stamp : undefined,
+          }
+        : it
+    );
+    onUpdateVessel({
+      ...vessel,
+      checklist: nextList,
+    });
+  };
+
+  const handleAddCustomChecklistItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canUpdateThisVessel) return;
+    const label = newTaskLabel.trim();
+    if (!label) return;
+    const nextItem: VesselChecklistItem = {
+      id: `CHK-C-${Date.now().toString(36)}`,
+      label,
+      done: false,
+      nota: newTaskNote.trim() || undefined,
+      esPersonalizado: true,
+    };
+    onUpdateVessel({
+      ...vessel,
+      checklist: [...effectiveChecklist, nextItem],
+    });
+    setNewTaskLabel('');
+    setNewTaskNote('');
+  };
+
+  const handleDeleteChecklistItem = (itemId: string) => {
+    if (!permissions.canDeleteRecords) return;
+    onUpdateVessel({
+      ...vessel,
+      checklist: effectiveChecklist.filter((it) => it.id !== itemId),
+    });
+  };
 
   const appendBitacoraLine = (baseBitacora: string, entryText: string): string => {
     const stamp = formatBitacoraStamp(new Date());
@@ -201,10 +283,14 @@ export function VesselDrawer({
           </div>
 
           {/* Segmented Tabs */}
-          <div className="mt-4 inline-flex rounded-xl bg-[#f5f5f7] p-1">
+          <div className="mt-4 inline-flex flex-wrap rounded-xl bg-[#f5f5f7] p-1">
             {(
               [
                 { id: 'operacion', label: 'Operación' },
+                {
+                  id: 'checklist',
+                  label: `Checklist (${checklistProgress.done}/${checklistProgress.total})`,
+                },
                 { id: 'bitacora', label: `Bitácora (${bitacoraLines.length})` },
                 { id: 'requerimientos', label: `Requerimientos (${vesselReqs.length})` },
               ] as const
@@ -213,7 +299,7 @@ export function VesselDrawer({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-medium transition-colors ${
+                className={`rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
                   tab === item.id
                     ? 'bg-white text-[#1d1d1f] shadow-xs'
                     : 'text-[#6e6e73] hover:text-[#1d1d1f]'
@@ -490,6 +576,139 @@ export function VesselDrawer({
                 </div>
               )}
             </>
+          )}
+
+          {tab === 'checklist' && (
+            <div className="space-y-5">
+              {/* Progress Header */}
+              <div className="rounded-2xl border border-[#e8e8ed] bg-[#f5f5f7] p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[13px] font-semibold text-[#1d1d1f]">
+                      Checklist operativo · {vessel.division}
+                    </p>
+                    <p className="text-[12px] text-[#6e6e73]">
+                      {checklistProgress.done} de {checklistProgress.total} tareas completadas (
+                      {checklistProgress.pct}%)
+                    </p>
+                  </div>
+                  {permissions.canEditSiteContent && onOpenOperationalConfig && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenOperationalConfig();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#d2d2d7] bg-white px-3 py-1 text-[11.5px] font-medium text-[#1d1d1f] hover:bg-[#fbfbfd]"
+                    >
+                      <Settings2 className="h-3 w-3 text-[#0071e3]" /> Editar plantilla
+                    </button>
+                  )}
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[#e8e8ed]">
+                  <div
+                    className="h-full rounded-full bg-[#15803d] transition-all duration-300"
+                    style={{ width: `${checklistProgress.pct}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Add Custom Task for this Vessel */}
+              {canUpdateThisVessel && (
+                <form
+                  onSubmit={handleAddCustomChecklistItem}
+                  className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] p-4 space-y-2.5"
+                >
+                  <p className="text-[12px] font-semibold text-[#1d1d1f]">
+                    Agregar tarea específica para esta escala
+                  </p>
+                  <input
+                    type="text"
+                    required
+                    value={newTaskLabel}
+                    onChange={(e) => setNewTaskLabel(e.target.value)}
+                    placeholder="Ej. Tramitar permiso especial de acceso a terminal..."
+                    className="w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px]"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newTaskNote}
+                      onChange={(e) => setNewTaskNote(e.target.value)}
+                      placeholder="Nota breve (opcional)..."
+                      className="flex-1 rounded-xl border border-[#d2d2d7] bg-white px-3 py-1.5 text-[12.5px]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!newTaskLabel.trim()}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#0071e3] px-3.5 py-1.5 text-[12.5px] font-medium text-white whitespace-nowrap hover:bg-[#0077ed] disabled:opacity-45"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Agregar
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Checklist Items */}
+              <div className="divide-y divide-[#e8e8ed] border-y border-[#e8e8ed]">
+                {effectiveChecklist.map((item) => {
+                  const canToggle =
+                    canUpdateThisVessel && (permissions.canEditExistingRecords || !item.done);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`py-3 flex items-start justify-between gap-3 ${
+                        item.done ? 'opacity-75' : ''
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <button
+                          type="button"
+                          disabled={!canToggle}
+                          onClick={() => handleToggleChecklistItem(item)}
+                          aria-label={`Marcar tarea ${item.label}`}
+                          className="mt-0.5 shrink-0 disabled:cursor-default"
+                        >
+                          {item.done ? (
+                            <CheckSquare className="h-4 w-4 text-[#15803d]" />
+                          ) : (
+                            <Square className="h-4 w-4 text-[#86868b] hover:text-[#0071e3]" />
+                          )}
+                        </button>
+                        <div className="min-w-0">
+                          <p
+                            className={`text-[13.5px] font-medium text-[#1d1d1f] ${
+                              item.done ? 'line-through text-[#6e6e73]' : ''
+                            }`}
+                          >
+                            {item.label}
+                          </p>
+                          {item.nota && (
+                            <p className="mt-0.5 text-[12px] text-[#6e6e73]">{item.nota}</p>
+                          )}
+                          {item.done && (item.doneBy || item.doneAt) && (
+                            <p className="mt-0.5 font-mono-num text-[11px] text-[#15803d]">
+                              Completado por {item.doneBy || 'Equipo'} {item.doneAt || ''}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {permissions.canDeleteRecords && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteChecklistItem(item.id)}
+                          title="Quitar tarea del checklist"
+                          className="text-[#86868b] hover:text-[#dc2626] shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           )}
 
           {tab === 'bitacora' && (

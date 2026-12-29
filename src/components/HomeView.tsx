@@ -19,6 +19,7 @@ import type {
   AppSection,
   FinanceMovement,
   FinanceService,
+  OperationalConfig,
   Requirement,
   SheetsSyncConfig,
   SiteContentConfig,
@@ -31,10 +32,12 @@ import { computeMonthlyRevenue, formatMoney } from '../utils/finance.ts';
 import { getLatestObservation } from '../utils/requirementsReport.ts';
 import { extractSpreadsheetId } from '../utils/sheetsSync.ts';
 import { VesselStageTrack } from './VesselStageTrack.tsx';
+import type { AdminStudioTab } from './AdminStudioModal.tsx';
 
 interface HomeViewProps {
   vessels: Vessel[];
   requirements: Requirement[];
+  operationalConfig: OperationalConfig;
   financeServices: FinanceService[];
   financeMovements: FinanceMovement[];
   siteContent: SiteContentConfig;
@@ -48,7 +51,7 @@ interface HomeViewProps {
   activeOperatorName?: string;
   onNavigate: (section: AppSection, division?: AgencyDivision) => void;
   onSelectVessel: (vessel: Vessel) => void;
-  onOpenAdminStudio: (tab: 'textos' | 'fotos' | 'usuarios' | 'sheets') => void;
+  onOpenAdminStudio: (tab: AdminStudioTab) => void;
   onOpenEmailAnalyzer: () => void;
   onOpenNewVessel: () => void;
   onOpenShareRequirements: () => void;
@@ -60,6 +63,7 @@ interface HomeViewProps {
 export function HomeView({
   vessels,
   requirements,
+  operationalConfig,
   financeServices,
   financeMovements,
   siteContent,
@@ -94,7 +98,11 @@ export function HomeView({
   const closedReqs = requirements.filter((r) => r.estatus === 'FINALIZADO');
 
   const alertsByVessel = useMemo(() => {
-    const alerts = detectOperationalAlerts(vessels, new Date(2026, 11, 2, 10, 0));
+    const alerts = detectOperationalAlerts(
+      vessels,
+      new Date(),
+      operationalConfig.vesselAlertWindowHours
+    );
     const map = new Map<string, VesselAlert[]>();
     for (const a of alerts) {
       const list = map.get(a.vesselId) || [];
@@ -102,7 +110,7 @@ export function HomeView({
       map.set(a.vesselId, list);
     }
     return map;
-  }, [vessels]);
+  }, [vessels, operationalConfig.vesselAlertWindowHours]);
 
   const divisionScopedVessels =
     divisionFilter === 'TODAS'
@@ -413,7 +421,7 @@ export function HomeView({
                 Escalas en seguimiento
               </h2>
               <p className="mt-1.5 text-[14.5px] text-[#6e6e73]">
-                Avance operativo por buque, programación ETA / ETB / ETD y alertas dentro de las próximas 36 horas.
+                Avance operativo por buque, programación ETA / ETB / ETD y alertas dentro de las próximas {operationalConfig.vesselAlertWindowHours} horas.
               </p>
             </div>
 
@@ -462,7 +470,7 @@ export function HomeView({
                       : 'text-[#6e6e73] hover:text-[#1d1d1f]'
                   }`}
                 >
-                  Ventana 36 h ({vesselsWithAlertCount})
+                  Ventana {operationalConfig.vesselAlertWindowHours} h ({vesselsWithAlertCount})
                 </button>
               </div>
 
