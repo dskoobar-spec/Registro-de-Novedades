@@ -1,5 +1,7 @@
-import { Eye, ShieldCheck, UserCheck, Settings, Mail, LogOut } from 'lucide-react';
+import { useState } from 'react';
+import { Eye, ShieldCheck, UserCheck, Settings, Mail, LogOut, Link2, Check, Copy } from 'lucide-react';
 import type { OperatorProfile, OperatorSession, UserRole } from '../types/iss.ts';
+import { buildPublicViewUrl } from '../utils/publicLink.ts';
 import { Modal } from './Modal.tsx';
 
 interface RoleSwitcherModalProps {
@@ -33,7 +35,10 @@ export function RoleSwitcherModal({
   onOpenEmailAnalyzer,
   onSignOut,
 }: RoleSwitcherModalProps) {
+  const [copiedPublicUrl, setCopiedPublicUrl] = useState(false);
   const activeOperators = operators.filter((o) => o.activo);
+  const publicViewUrl =
+    typeof window !== 'undefined' ? buildPublicViewUrl(window.location.href) : '?vista=publica';
 
   const cards: Array<{
     role: UserRole;
@@ -180,6 +185,52 @@ export function RoleSwitcherModal({
               </button>
             );
           })}
+        </div>
+
+        {/* Direct Public View Share Link for Admin */}
+        <div className="rounded-2xl border border-[#dbeafe] bg-[#eff6ff]/70 p-4 space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="font-display text-[13.5px] font-semibold text-[#1d1d1f] inline-flex items-center gap-1.5">
+                <Link2 className="h-3.5 w-3.5 text-[#0071e3]" />
+                Liga directa de Vista Pública
+              </p>
+              <p className="mt-0.5 text-[12px] text-[#424245]">
+                Entra directo en solo lectura sin mostrar pantalla de claves ni opciones de usuario/admin.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(publicViewUrl);
+                  setCopiedPublicUrl(true);
+                  setTimeout(() => setCopiedPublicUrl(false), 2400);
+                } catch {
+                  setCopiedPublicUrl(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#0071e3] px-3.5 py-1.5 text-[12px] font-medium text-white whitespace-nowrap shrink-0 hover:bg-[#0077ed]"
+            >
+              {copiedPublicUrl ? (
+                <>
+                  <Check className="h-3.5 w-3.5" /> Copiada
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" /> Copiar liga
+                </>
+              )}
+            </button>
+          </div>
+          <input
+            type="text"
+            readOnly
+            value={publicViewUrl}
+            onFocus={(e) => e.currentTarget.select()}
+            aria-label="Liga directa de vista pública"
+            className="w-full rounded-xl border border-[#bfdbfe] bg-white px-3 py-1.5 font-mono text-[11.5px] text-[#1d1d1f]"
+          />
         </div>
 
         {/* Active Operator Picker when Admin previews User Mode */}

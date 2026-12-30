@@ -25,6 +25,7 @@ import {
   SEED_DATA,
 } from './data/seed.ts';
 import { getRolePermissions } from './utils/permissions.ts';
+import { isPublicViewLocation } from './utils/publicLink.ts';
 import {
   clearCachedAccessToken,
   formatGoogleAuthError,
@@ -182,9 +183,32 @@ export default function App() {
   const [pendingSheetsWrite, setPendingSheetsWrite] = useState<PendingSheetsWrite | null>(null);
   const [isWritingSheets, setIsWritingSheets] = useState(false);
 
-  const isAdminAccount = Boolean(adminUser && isAdminEmail(adminUser.email));
-  const isAuthenticated = isAdminAccount || Boolean(operatorSession);
-  const currentRole: UserRole = isAdminAccount ? adminPreviewRole : 'user';
+  // Direct, login-free public view link (?vista=publica) — hides all login/admin/operator UI
+  const [isPublicLinkMode, setIsPublicLinkMode] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? isPublicViewLocation(window.location.search, window.location.hash)
+      : false
+  );
+
+  useEffect(() => {
+    const syncPublicMode = () => {
+      setIsPublicLinkMode(isPublicViewLocation(window.location.search, window.location.hash));
+    };
+    window.addEventListener('popstate', syncPublicMode);
+    window.addEventListener('hashchange', syncPublicMode);
+    return () => {
+      window.removeEventListener('popstate', syncPublicMode);
+      window.removeEventListener('hashchange', syncPublicMode);
+    };
+  }, []);
+
+  const isAdminAccount = !isPublicLinkMode && Boolean(adminUser && isAdminEmail(adminUser.email));
+  const isAuthenticated = isPublicLinkMode || isAdminAccount || Boolean(operatorSession);
+  const currentRole: UserRole = isPublicLinkMode
+    ? 'public'
+    : isAdminAccount
+      ? adminPreviewRole
+      : 'user';
 
   const sheetsConfigRef = useRef(state.sheetsConfig);
   sheetsConfigRef.current = state.sheetsConfig;
@@ -1244,7 +1268,7 @@ export default function App() {
     await deleteOperatorAccount(op);
   };
 
-  if (isCheckingAuth) {
+  if (!isPublicLinkMode && isCheckingAuth) {
     return (
       <div className="min-h-screen bg-[#f5f5f7] flex items-center justify-center p-6">
         <div className="text-center space-y-3">
@@ -1288,6 +1312,7 @@ export default function App() {
         activeSection={activeSection}
         currentRole={currentRole}
         isAdminAccount={isAdminAccount}
+        hideSessionControl={isPublicLinkMode}
         userLabel={navUserLabel}
         onNavigate={(sec) => handleNavigate(sec)}
         onOpenRoleSwitcher={() => setRoleModalOpen(true)}
@@ -1382,6 +1407,7 @@ export default function App() {
             requirements={state.requirements}
             financeServices={state.financeServices}
             financeMovements={state.financeMovements}
+            showFinanceMetrics={isAdminAccount}
           />
         )}
 
@@ -1487,37 +1513,41 @@ export default function App() {
         }
       />
 
-      {/* Global Maritime Email Analyzer Modal */}
-      <EmailAnalyzerModal
-        open={emailModalOpen && permissions.canAnalyzeEmail}
-        authorName={activeOperatorName}
-        knownVessels={state.vessels.map((v) => v.buque)}
-        onClose={() => setEmailModalOpen(false)}
-        onRegisterRequirement={(req) => {
-          handleSaveRequirementLive(req, true, () => setActiveSection('requerimientos'));
-        }}
-      />
+      {/* Global Maritime Email Analyzer Modal (never mounted in direct public link mode) */}
+      {!isPublicLinkMode && (
+        <EmailAnalyzerModal
+          open={emailModalOpen && permissions.canAnalyzeEmail}
+          authorName={activeOperatorName}
+          knownVessels={state.vessels.map((v) => v.buque)}
+          onClose={() => setEmailModalOpen(false)}
+          onRegisterRequirement={(req) => {
+            handleSaveRequirementLive(req, true, () => setActiveSection('requerimientos'));
+          }}
+        />
+      )}
 
-      {/* Session & Role Switcher Modal */}
-      <RoleSwitcherModal
-        open={roleModalOpen}
-        isAdminAccount={isAdminAccount}
-        currentRole={currentRole}
-        operators={state.operators}
-        activeOperatorId={previewOperator?.id || ''}
-        operatorSession={operatorSession}
-        adminEmail={adminUser?.email}
-        onClose={() => setRoleModalOpen(false)}
-        onSelectRole={(role) => {
-          if (isAdminAccount) setAdminPreviewRole(role);
-        }}
-        onSelectOperator={(opId) => setPreviewOperatorId(opId)}
-        onOpenAdminStudio={(tab) => handleOpenAdminStudio(tab || 'textos')}
-        onOpenEmailAnalyzer={() => {
-          if (permissions.canAnalyzeEmail) setEmailModalOpen(true);
-        }}
-        onSignOut={() => void handleSignOut()}
-      />
+      {/* Session & Role Switcher Modal (never mounted in direct public link mode) */}
+      {!isPublicLinkMode && (
+        <RoleSwitcherModal
+          open={roleModalOpen}
+          isAdminAccount={isAdminAccount}
+          currentRole={currentRole}
+          operators={state.operators}
+          activeOperatorId={previewOperator?.id || ''}
+          operatorSession={operatorSession}
+          adminEmail={adminUser?.email}
+          onClose={() => setRoleModalOpen(false)}
+          onSelectRole={(role) => {
+            if (isAdminAccount) setAdminPreviewRole(role);
+          }}
+          onSelectOperator={(opId) => setPreviewOperatorId(opId)}
+          onOpenAdminStudio={(tab) => handleOpenAdminStudio(tab || 'textos')}
+          onOpenEmailAnalyzer={() => {
+            if (permissions.canAnalyzeEmail) setEmailModalOpen(true);
+          }}
+          onSignOut={() => void handleSignOut()}
+        />
+      )}
 
       {/* Admin CMS Studio Modal (Texts, Logo & Photos, Users, Google Sheets, Operación — Admin Only) */}
       {isAdminAccount && (

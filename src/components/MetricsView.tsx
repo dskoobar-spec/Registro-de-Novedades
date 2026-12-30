@@ -17,6 +17,7 @@ interface MetricsViewProps {
   requirements: Requirement[];
   financeServices: FinanceService[];
   financeMovements: FinanceMovement[];
+  showFinanceMetrics?: boolean;
 }
 
 type ActivityPeriod = 'all' | 'month';
@@ -109,6 +110,7 @@ export function MetricsView({
   requirements,
   financeServices,
   financeMovements,
+  showFinanceMetrics = true,
 }: MetricsViewProps) {
   const [selectedMonth, setSelectedMonth] = useState(() => getCurrentMonthYm());
   const [currency, setCurrency] = useState<CurrencyCode>('USD');
@@ -273,12 +275,16 @@ export function MetricsView({
       {/* Header & Controls */}
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-[12.5px] font-medium text-[#6e6e73]">Desempeño Comercial y Operativo</p>
+          <p className="text-[12.5px] font-medium text-[#6e6e73]">
+            {showFinanceMetrics ? 'Desempeño Comercial y Operativo' : 'Desempeño Operativo'}
+          </p>
           <h1 className="mt-1 font-display text-[32px] font-semibold tracking-[-0.025em] text-[#1d1d1f]">
             Métricas
           </h1>
           <p className="mt-1.5 text-[14.5px] text-[#6e6e73]">
-            Revenue mensual por división sin mezclar divisas, actividad por puerto y recurrencia de solicitudes.
+            {showFinanceMetrics
+              ? 'Revenue mensual por división sin mezclar divisas, actividad por puerto y recurrencia de solicitudes.'
+              : 'Actividad operativa por puerto, recurrencia de solicitudes y seguimiento de escalas marítimas.'}
           </p>
         </div>
 
@@ -290,85 +296,91 @@ export function MetricsView({
             aria-label="Seleccionar mes"
             className="rounded-xl border border-[#d2d2d7] bg-white px-3.5 py-2 font-mono-num text-[13.5px] text-[#1d1d1f]"
           />
-          <div className="inline-flex rounded-full bg-[#f5f5f7] p-1 border border-[#e8e8ed]">
-            {(['USD', 'MXN'] as CurrencyCode[]).map((cur) => (
-              <button
-                key={cur}
-                type="button"
-                onClick={() => setCurrency(cur)}
-                className={`rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors ${
-                  currency === cur
-                    ? 'bg-white text-[#1d1d1f] shadow-xs'
-                    : 'text-[#6e6e73] hover:text-[#1d1d1f]'
-                }`}
-              >
-                {cur}
-              </button>
-            ))}
-          </div>
+          {showFinanceMetrics && (
+            <div className="inline-flex rounded-full bg-[#f5f5f7] p-1 border border-[#e8e8ed]">
+              {(['USD', 'MXN'] as CurrencyCode[]).map((cur) => (
+                <button
+                  key={cur}
+                  type="button"
+                  onClick={() => setCurrency(cur)}
+                  className={`rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors ${
+                    currency === cur
+                      ? 'bg-white text-[#1d1d1f] shadow-xs'
+                      : 'text-[#6e6e73] hover:text-[#1d1d1f]'
+                  }`}
+                >
+                  {cur}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Revenue Monthly Cards with 6-Month Sparklines */}
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {revenueCards.map((card) => {
-          const maxBar = Math.max(...card.bars.map((b) => b.val), 1);
-          const delta = calcDelta(card.current, card.prev);
-          const isPositive = !delta.startsWith('-');
-          return (
-            <div
-              key={card.key}
-              className="rounded-2xl border border-[#e8e8ed] bg-white p-6 flex flex-col justify-between"
-            >
-              <div>
-                <div className="flex items-center justify-between">
-                  <p className="text-[13px] font-medium text-[#6e6e73]">{card.title}</p>
-                  <span
-                    className={`font-mono-num text-[12px] font-medium ${
-                      isPositive ? 'text-[#15803d]' : 'text-[#dc2626]'
-                    }`}
-                  >
-                    {delta} vs mes ant.
-                  </span>
-                </div>
-                <p className="mt-2 font-mono-num text-[28px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
-                  {formatMoney(card.current, currency)}
-                </p>
-                <p className="mt-1 text-[12.5px] text-[#6e6e73] tabular-nums">
-                  {card.count} {card.count === 1 ? 'expediente' : 'expedientes'} en {formatMonthShort(selectedMonth)}
-                </p>
-              </div>
-
-              {/* 6-Month Sparkline Bars */}
-              <div className="mt-6 flex items-end justify-between gap-2 h-24 pt-2 border-t border-[#f0f0f5]">
-                {card.bars.map((b, idx) => {
-                  const pct = Math.max(8, Math.round((b.val / maxBar) * 100));
-                  const isCurrent = idx === card.bars.length - 1;
-                  return (
-                    <div key={b.label} className="flex flex-1 flex-col items-center gap-1.5 h-full justify-end">
-                      <div
-                        title={`${b.label}: ${formatMoney(b.val, currency)}`}
-                        className={`w-full max-w-[26px] rounded-t-md transition-all ${
-                          isCurrent ? 'bg-[#0071e3]' : 'bg-[#d2d2d7]/75'
+      {/* Revenue Monthly Cards with 6-Month Sparklines (Admin Only) */}
+      {showFinanceMetrics && (
+        <>
+          <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {revenueCards.map((card) => {
+              const maxBar = Math.max(...card.bars.map((b) => b.val), 1);
+              const delta = calcDelta(card.current, card.prev);
+              const isPositive = !delta.startsWith('-');
+              return (
+                <div
+                  key={card.key}
+                  className="rounded-2xl border border-[#e8e8ed] bg-white p-6 flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <p className="text-[13px] font-medium text-[#6e6e73]">{card.title}</p>
+                      <span
+                        className={`font-mono-num text-[12px] font-medium ${
+                          isPositive ? 'text-[#15803d]' : 'text-[#dc2626]'
                         }`}
-                        style={{ height: `${pct}%` }}
-                      />
-                      <span className="font-mono-num text-[10.5px] text-[#86868b]">
-                        {b.label.split(' ')[0]}
+                      >
+                        {delta} vs mes ant.
                       </span>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
-      </section>
+                    <p className="mt-2 font-mono-num text-[28px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
+                      {formatMoney(card.current, currency)}
+                    </p>
+                    <p className="mt-1 text-[12.5px] text-[#6e6e73] tabular-nums">
+                      {card.count} {card.count === 1 ? 'expediente' : 'expedientes'} en {formatMonthShort(selectedMonth)}
+                    </p>
+                  </div>
 
-      {currentSummary.sinClasificar > 0 && (
-        <p className="text-[13px] text-[#b45309]">
-          Nota: existen {currentSummary.sinClasificar} expedientes sin división asignada en el periodo seleccionado.
-        </p>
+                  {/* 6-Month Sparkline Bars */}
+                  <div className="mt-6 flex items-end justify-between gap-2 h-24 pt-2 border-t border-[#f0f0f5]">
+                    {card.bars.map((b, idx) => {
+                      const pct = Math.max(8, Math.round((b.val / maxBar) * 100));
+                      const isCurrent = idx === card.bars.length - 1;
+                      return (
+                        <div key={b.label} className="flex flex-1 flex-col items-center gap-1.5 h-full justify-end">
+                          <div
+                            title={`${b.label}: ${formatMoney(b.val, currency)}`}
+                            className={`w-full max-w-[26px] rounded-t-md transition-all ${
+                              isCurrent ? 'bg-[#0071e3]' : 'bg-[#d2d2d7]/75'
+                            }`}
+                            style={{ height: `${pct}%` }}
+                          />
+                          <span className="font-mono-num text-[10.5px] text-[#86868b]">
+                            {b.label.split(' ')[0]}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+
+          {currentSummary.sinClasificar > 0 && (
+            <p className="text-[13px] text-[#b45309]">
+              Nota: existen {currentSummary.sinClasificar} expedientes sin división asignada en el periodo seleccionado.
+            </p>
+          )}
+        </>
       )}
 
       {/* Requirements-Driven Port Activity & Recurring Request Types (Non-Linear Bento + Donut) */}

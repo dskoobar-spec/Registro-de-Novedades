@@ -8,6 +8,7 @@ interface NavbarProps {
   activeSection: AppSection;
   currentRole: UserRole;
   isAdminAccount: boolean;
+  hideSessionControl?: boolean;
   userLabel?: string;
   onNavigate: (section: AppSection) => void;
   onOpenRoleSwitcher: () => void;
@@ -27,6 +28,7 @@ export function Navbar({
   activeSection,
   currentRole,
   isAdminAccount,
+  hideSessionControl = false,
   userLabel,
   onNavigate,
   onOpenRoleSwitcher,
@@ -112,20 +114,22 @@ export function Navbar({
           })}
         </nav>
 
-        {/* Zone 3: Single Session / Role Switcher Control */}
+        {/* Zone 3: Single Session / Role Switcher Control (hidden in direct public link mode) */}
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setMobileOpen(false);
-              onOpenRoleSwitcher();
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${roleButtonStyle}`}
-          >
-            <RoleIcon className="h-3.5 w-3.5" />
-            <span className="max-w-[140px] truncate">{roleButtonLabel}</span>
-            <ChevronDown className="h-3 w-3 opacity-75" />
-          </button>
+          {!hideSessionControl && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onOpenRoleSwitcher();
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${roleButtonStyle}`}
+            >
+              <RoleIcon className="h-3.5 w-3.5" />
+              <span className="max-w-[140px] truncate">{roleButtonLabel}</span>
+              <ChevronDown className="h-3 w-3 opacity-75" />
+            </button>
+          )}
 
           <button
             type="button"

@@ -19,6 +19,7 @@ import {
   UploadCloud,
   SlidersHorizontal,
   Plus,
+  Link2,
 } from 'lucide-react';
 import type {
   OperationalConfig,
@@ -29,6 +30,7 @@ import type {
 import { DEFAULT_OPERATIONAL_CONFIG, DEFAULT_SITE_CONTENT } from '../data/seed.ts';
 import { buildSpreadsheetWebUrl, extractSpreadsheetId } from '../utils/sheetsSync.ts';
 import { normalizeOperatorUsername } from '../utils/operatorCrypto.ts';
+import { buildPublicViewUrl } from '../utils/publicLink.ts';
 import { Modal } from './Modal.tsx';
 
 export type AdminStudioTab = 'textos' | 'fotos' | 'usuarios' | 'sheets' | 'operacion';
@@ -161,8 +163,11 @@ export function AdminStudioModal({
     passcode: string;
   } | null>(null);
   const [copiedCreds, setCopiedCreds] = useState(false);
+  const [copiedPublicUrl, setCopiedPublicUrl] = useState(false);
   const [resetTargetId, setResetTargetId] = useState<string | null>(null);
   const [resetPasscode, setResetPasscode] = useState('');
+  const publicViewUrl =
+    typeof window !== 'undefined' ? buildPublicViewUrl(window.location.href) : '?vista=publica';
 
   useEffect(() => {
     if (!open) return;
@@ -639,6 +644,55 @@ export function AdminStudioModal({
         {/* TAB 3: OPERATORS DIRECTORY (ADMIN-ASSIGNED CREDENTIALS — NO GOOGLE NEEDED) */}
         {tab === 'usuarios' && (
           <div className="space-y-5">
+            {/* Direct Login-Free Public View Link Card */}
+            <div className="rounded-2xl border border-[#dbeafe] bg-[#eff6ff]/70 p-4 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <Link2 className="h-4.5 w-4.5 text-[#0071e3] shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-display text-[14.5px] font-semibold text-[#1d1d1f]">
+                    Liga directa de Vista Pública (sin login ni claves)
+                  </p>
+                  <p className="mt-0.5 text-[12.5px] leading-relaxed text-[#424245]">
+                    Comparte este enlace para que clientes o invitados entren directo a consultar la operación en solo lectura, sin pantalla de ingreso y sin ver opciones de Administrador, Operadores ni Finanzas.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={publicViewUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                  aria-label="Enlace de vista pública"
+                  className="flex-1 rounded-xl border border-[#bfdbfe] bg-white px-3 py-2 font-mono text-[12px] text-[#1d1d1f]"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(publicViewUrl);
+                      setCopiedPublicUrl(true);
+                      setTimeout(() => setCopiedPublicUrl(false), 2400);
+                    } catch {
+                      setCopiedPublicUrl(false);
+                    }
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#0071e3] px-4 py-2 text-[12.5px] font-medium text-white whitespace-nowrap hover:bg-[#0077ed] shrink-0"
+                >
+                  {copiedPublicUrl ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" /> Liga copiada
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" /> Copiar liga
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
             <p className="text-[13.5px] text-[#6e6e73]">
               Crea usuarios y claves para tu equipo operativo. Ellos ingresarán solo con estos datos — sin conectar cuentas de Google ni abrir Sheets — y verán cualquier cambio en tiempo real.
             </p>

@@ -13,6 +13,8 @@ import {
   FileSpreadsheet,
   UploadCloud,
   Plus,
+  Link2,
+  Check,
 } from 'lucide-react';
 import type {
   AgencyDivision,
@@ -31,6 +33,7 @@ import { detectOperationalAlerts, getVesselStatusColor } from '../utils/maritime
 import { computeMonthlyRevenue, formatMoney } from '../utils/finance.ts';
 import { getLatestObservation } from '../utils/requirementsReport.ts';
 import { extractSpreadsheetId } from '../utils/sheetsSync.ts';
+import { buildPublicViewUrl } from '../utils/publicLink.ts';
 import { VesselStageTrack } from './VesselStageTrack.tsx';
 import type { AdminStudioTab } from './AdminStudioModal.tsx';
 
@@ -89,8 +92,18 @@ export function HomeView({
   const [divisionFilter, setDivisionFilter] = useState<'TODAS' | AgencyDivision>('TODAS');
   const [quickSheetUrl, setQuickSheetUrl] = useState(sheetsConfig.spreadsheetUrl || '');
   const [quickUrlError, setQuickUrlError] = useState('');
+  const [copiedPublicLink, setCopiedPublicLink] = useState(false);
 
   const activeVessels = vessels.filter((v) => v.estatus !== 'Zarpó');
+  const activePortsCount = useMemo(
+    () =>
+      new Set(
+        activeVessels
+          .map((v) => (v.puerto || '').trim().toLowerCase())
+          .filter(Boolean)
+      ).size,
+    [activeVessels]
+  );
   const charterCount = activeVessels.filter((v) => v.division === 'Charter Agent').length;
   const husbandryCount = activeVessels.filter((v) => v.division === 'Husbandry Agent').length;
 
@@ -131,7 +144,7 @@ export function HomeView({
     day: 'numeric',
     month: 'long',
     year: 'numeric',
-  }).format(new Date(2026, 11, 2));
+  }).format(new Date());
   const todayFormatted = rawDate.charAt(0).toUpperCase() + rawDate.slice(1);
 
   return (
@@ -164,6 +177,32 @@ export function HomeView({
                 className="inline-flex items-center gap-1.5 font-medium text-[#0071e3] hover:underline"
               >
                 <Users className="h-3.5 w-3.5" /> Usuarios
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const url = buildPublicViewUrl(window.location.href);
+                  try {
+                    await navigator.clipboard.writeText(url);
+                    setCopiedPublicLink(true);
+                    setTimeout(() => setCopiedPublicLink(false), 2400);
+                  } catch {
+                    onOpenAdminStudio('usuarios');
+                  }
+                }}
+                title="Copiar liga directa de vista pública (sin pantalla de login)"
+                className="inline-flex items-center gap-1.5 font-medium text-[#0071e3] hover:underline"
+              >
+                {copiedPublicLink ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#15803d]" />
+                    <span className="text-[#15803d]">Liga pública copiada</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="h-3.5 w-3.5" /> Liga pública
+                  </>
+                )}
               </button>
               <button
                 type="button"
@@ -399,15 +438,25 @@ export function HomeView({
             </p>
             <p className="mt-2 text-[13px] text-[#6e6e73]">Con tiempo de respuesta medido</p>
           </div>
-          <div className="flex flex-col items-center justify-center px-4 py-3 text-center lg:py-0 lg:px-6">
-            <p className="text-[12px] font-medium text-[#6e6e73]">Expedientes financieros</p>
-            <p className="mt-1.5 font-display text-[36px] font-semibold leading-none tracking-[-0.03em] text-[#1d1d1f] tabular-nums">
-              {financeServices.length}
-            </p>
-            <p className="mt-2 text-[13px] text-[#6e6e73] tabular-nums">
-              {financeServices.filter((s) => s.estado !== 'CERRADO').length} en curso · {financeServices.filter((s) => s.estado === 'CERRADO').length} cerrados
-            </p>
-          </div>
+          {isAdminAccount ? (
+            <div className="flex flex-col items-center justify-center px-4 py-3 text-center lg:py-0 lg:px-6">
+              <p className="text-[12px] font-medium text-[#6e6e73]">Expedientes financieros</p>
+              <p className="mt-1.5 font-display text-[36px] font-semibold leading-none tracking-[-0.03em] text-[#1d1d1f] tabular-nums">
+                {financeServices.length}
+              </p>
+              <p className="mt-2 text-[13px] text-[#6e6e73] tabular-nums">
+                {financeServices.filter((s) => s.estado !== 'CERRADO').length} en curso · {financeServices.filter((s) => s.estado === 'CERRADO').length} cerrados
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center px-4 py-3 text-center lg:py-0 lg:px-6">
+              <p className="text-[12px] font-medium text-[#6e6e73]">Puertos activos</p>
+              <p className="mt-1.5 font-display text-[36px] font-semibold leading-none tracking-[-0.03em] text-[#1d1d1f] tabular-nums">
+                {activePortsCount}
+              </p>
+              <p className="mt-2 text-[13px] text-[#6e6e73]">Con escalas en seguimiento</p>
+            </div>
+          )}
         </div>
       </section>
 

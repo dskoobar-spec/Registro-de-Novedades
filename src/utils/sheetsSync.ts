@@ -162,7 +162,7 @@ export function normalizeSheetDate(value: unknown, fallback = ''): string {
 
   // Handle dd-mmm-yyyy HH:mm (Spanish or English month abbreviations: "09-dic-2026 13:35", "10-nov-2026 07:19")
   const dMonYMatch = raw.match(
-    /^(\d{1,2})[-/\s]([a-zA-Záéíóúñ]{3,})[-/\s](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2})?)?/i
+    /^(\d{1,2})[-/\s]([a-zA-Záéíóúñ]{3,})[-/\s](\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::\d{2})?\s*(a\.?\s*m\.?|p\.?\s*m\.?)?)?/i
   );
   if (dMonYMatch) {
     const monKey = dMonYMatch[2]
@@ -174,21 +174,29 @@ export function normalizeSheetDate(value: unknown, fallback = ''): string {
     if (m) {
       const d = dMonYMatch[1].padStart(2, '0');
       const y = dMonYMatch[3];
-      const hh = (dMonYMatch[4] || '00').padStart(2, '0');
+      let hhNum = Number(dMonYMatch[4] || 0);
+      const meridiem = (dMonYMatch[6] || '').toLowerCase().replace(/[\s.]/g, '');
+      if (meridiem === 'pm' && hhNum < 12) hhNum += 12;
+      if (meridiem === 'am' && hhNum === 12) hhNum = 0;
+      const hh = String(hhNum).padStart(2, '0');
       const mm = (dMonYMatch[5] || '00').padStart(2, '0');
       return `${y}-${m}-${d} ${hh}:${mm}`;
     }
   }
 
-  // Handle dd/mm/yyyy [HH:mm[:ss]] or dd-mm-yyyy [HH:mm[:ss]] commonly formatted in Google Sheets (es-MX)
+  // Handle dd/mm/yyyy [HH:mm[:ss] [a.m./p.m.]] or dd-mm-yyyy commonly formatted in Google Sheets (es-MX)
   const dmyMatch = raw.match(
-    /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2})?)?/
+    /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::\d{2})?\s*(a\.?\s*m\.?|p\.?\s*m\.?)?)?/i
   );
   if (dmyMatch) {
     const d = dmyMatch[1].padStart(2, '0');
     const m = dmyMatch[2].padStart(2, '0');
     const y = dmyMatch[3];
-    const hh = (dmyMatch[4] || '00').padStart(2, '0');
+    let hhNum = Number(dmyMatch[4] || 0);
+    const meridiem = (dmyMatch[6] || '').toLowerCase().replace(/[\s.]/g, '');
+    if (meridiem === 'pm' && hhNum < 12) hhNum += 12;
+    if (meridiem === 'am' && hhNum === 12) hhNum = 0;
+    const hh = String(hhNum).padStart(2, '0');
     const mm = (dmyMatch[5] || '00').padStart(2, '0');
     return `${y}-${m}-${d} ${hh}:${mm}`;
   }
@@ -772,56 +780,63 @@ type FuelSheetFieldKey =
   | 'combustible'
   | 'observaciones';
 
+function isAuditMetaHeader(normalizedHeader: string): boolean {
+  return /^(CREATED|UPDATED|ACTUALIZ|MODIFIC|REVISION|SCHEMA|VERSION|CREADO)/.test(
+    normalizedHeader
+  ) || /FECHA.*(CREAC|ACTUALIZ|MODIFIC|REGISTRO)/.test(normalizedHeader);
+}
+
 const VEHICLE_SHEET_MATCHERS: Array<{ key: VehicleSheetFieldKey; patterns: RegExp[] }> = [
-  { key: 'id', patterns: [/^ID$/, /VEHICLE.*ID/, /ID.*VEH/, /CLAVE/] },
+  { key: 'id', patterns: [/^ID$/, /VEHICLE.*ID/, /VEHICULO.*ID/, /ID.*VEH/, /^CLAVE$/] },
   { key: 'placas', patterns: [/PLACA/, /MATRICULA/, /PLATE/] },
-  { key: 'nombre', patterns: [/^NOMBRE$/, /^UNIDAD$/, /^VEHICULO$/, /DESCRIPCION/, /ALIAS/, /AUTO/] },
+  { key: 'nombre', patterns: [/ALIAS/, /UNIDAD/, /NOMBRE/, /DESCRIPCION/, /^VEHICULO$/, /AUTO/] },
   { key: 'marca', patterns: [/^MARCA$/, /BRAND/, /MAKE/] },
   { key: 'modelo', patterns: [/^MODELO$/, /SUBMARCA/, /MODEL/] },
   { key: 'anio', patterns: [/^ANIO$/, /^ANO$/, /^YEAR$/, /MODELO ANO/] },
   { key: 'area', patterns: [/^AREA$/, /PUERTO/, /BASE/, /ASIGNADO/, /DEPARTAMENTO/, /UBICACION/] },
   { key: 'combustible', patterns: [/TIPO.*COMBUS/, /^COMBUSTIBLE$/, /FUEL/] },
-  { key: 'estado', patterns: [/^ESTADO$/, /^ESTATUS$/, /^STATUS$/] },
+  { key: 'estado', patterns: [/^ESTADO$/, /^ESTATUS$/, /^STATUS$/, /^ACTIVO$/] },
   { key: 'notas', patterns: [/NOTA/, /OBSERVACION/, /COMENTARIO/] },
 ];
 
 const TRIP_SHEET_MATCHERS: Array<{ key: TripSheetFieldKey; patterns: RegExp[] }> = [
-  { key: 'id', patterns: [/^ID$/, /ID.*USO/, /ID.*VIAJE/, /FOLIO/] },
-  { key: 'vehicleId', patterns: [/VEHICLE.*ID/, /ID.*VEH/] },
+  { key: 'id', patterns: [/^ID$/, /ID.*USO/, /USO.*ID/, /ID.*VIAJE/, /VIAJE.*ID/, /FOLIO/] },
+  { key: 'vehicleId', patterns: [/VEHICLE.*ID/, /VEHICULO.*ID/, /ID.*VEH/] },
   { key: 'placas', patterns: [/PLACA/, /MATRICULA/] },
-  { key: 'unidad', patterns: [/^VEHICULO$/, /^UNIDAD$/, /AUTO/, /CAMIONETA/, /NOMBRE.*VEH/] },
-  { key: 'inicio', patterns: [/FECHA.*INICIO/, /FECHA.*SALIDA/, /^INICIO$/, /^SALIDA$/] },
-  { key: 'fin', patterns: [/FECHA.*FIN/, /FECHA.*REGRESO/, /FECHA.*LLEGADA/, /^FIN$/, /^REGRESO$/] },
-  { key: 'fecha', patterns: [/^FECHA$/, /DIA/] },
-  { key: 'horaInicio', patterns: [/HORA.*INICIO/, /HORA.*SALIDA/] },
+  { key: 'unidad', patterns: [/^VEHICULO$/, /^UNIDAD$/, /AUTO/, /CAMIONETA/, /NOMBRE.*VEH/, /ALIAS/] },
+  // Check odometer & explicit time headers BEFORE generic inicio/fin so "ODO INICIO" and "HORA INICIO" never collide
+  { key: 'odoInicio', patterns: [/ODO.*INI/, /ODOMETRO.*INI/, /KM.*INI/, /KILOMETRAJE.*INI/, /SALIDA.*KM/] },
+  { key: 'odoFin', patterns: [/ODO.*FIN/, /ODOMETRO.*FIN/, /KM.*FIN/, /KILOMETRAJE.*FIN/, /LLEGADA.*KM/] },
+  { key: 'horaInicio', patterns: [/HORA.*INI/, /HORA.*SALIDA/] },
   { key: 'horaFin', patterns: [/HORA.*FIN/, /HORA.*REGRESO/, /HORA.*LLEGADA/] },
+  { key: 'inicio', patterns: [/FECHA.*INI/, /FECHA.*SALIDA/, /\bINICIO\b/, /^SALIDA$/] },
+  { key: 'fin', patterns: [/FECHA.*FIN/, /FECHA.*REGRESO/, /FECHA.*LLEGADA/, /\bFIN\b/, /^REGRESO$/, /TERMINO/] },
+  { key: 'fecha', patterns: [/^FECHA\b/, /DIA/, /DATE/] },
   { key: 'conductor', patterns: [/CONDUCTOR/, /CHOFER/, /OPERADOR/, /USUARIO/, /RESPONSABLE/, /DRIVER/] },
-  { key: 'odoInicio', patterns: [/ODO.*INIC/, /KM.*INIC/, /KILOMETRAJE.*INIC/, /SALIDA.*KM/, /INICIAL/] },
-  { key: 'odoFin', patterns: [/ODO.*FIN/, /KM.*FIN/, /KILOMETRAJE.*FIN/, /LLEGADA.*KM/, /FINAL/] },
-  { key: 'km', patterns: [/^KM$/, /KILOMETROS/, /KM.*RECORRIDOS/, /DISTANCIA/, /RECORRIDO/] },
+  { key: 'km', patterns: [/^KM$/, /^KMS$/, /KILOMETROS/, /KM.*RECORRIDO/, /DISTANCIA/, /^KM TOTAL/] },
+  { key: 'ruta', patterns: [/RECORRIDO/, /RUTA/, /DESTINO/, /ORIGEN/, /TRAYECTO/] },
   { key: 'motivo', patterns: [/MOTIVO/, /ACTIVIDAD/, /CONCEPTO/, /SERVICIO/, /PROPOSITO/] },
-  { key: 'ruta', patterns: [/RUTA/, /DESTINO/, /ORIGEN/, /TRAYECTO/] },
   { key: 'observaciones', patterns: [/OBSERVACION/, /COMENTARIO/, /NOTA/] },
 ];
 
 const FUEL_SHEET_MATCHERS: Array<{ key: FuelSheetFieldKey; patterns: RegExp[] }> = [
-  { key: 'id', patterns: [/^ID$/, /ID.*CARGA/, /ID.*RECARGA/] },
-  { key: 'vehicleId', patterns: [/VEHICLE.*ID/, /ID.*VEH/] },
+  { key: 'id', patterns: [/^ID$/, /ID.*CARGA/, /CARGA.*ID/, /ID.*RECARGA/, /RECARGA.*ID/] },
+  { key: 'vehicleId', patterns: [/VEHICLE.*ID/, /VEHICULO.*ID/, /ID.*VEH/] },
   { key: 'placas', patterns: [/PLACA/, /MATRICULA/] },
-  { key: 'unidad', patterns: [/^VEHICULO$/, /^UNIDAD$/, /AUTO/, /CAMIONETA/, /NOMBRE.*VEH/, /EQUIPO/] },
-  { key: 'fecha', patterns: [/FECHA.*CARGA/, /FECHA.*RECARGA/, /FECHA.*TICKET/, /^FECHA$/, /DATE/] },
-  { key: 'hora', patterns: [/^HORA$/, /TIME/] },
-  { key: 'odoInicio', patterns: [/ODO.*INIC/, /KM.*INIC/, /KILOMETRAJE.*INIC/] },
-  { key: 'odoFin', patterns: [/ODO.*FIN/, /KM.*FIN/, /KILOMETRAJE.*FIN/] },
+  { key: 'unidad', patterns: [/^VEHICULO$/, /^UNIDAD$/, /AUTO/, /CAMIONETA/, /NOMBRE.*VEH/, /ALIAS/, /EQUIPO/] },
+  { key: 'hora', patterns: [/^HORA$/, /^TIME$/] },
+  { key: 'fecha', patterns: [/FECHA.*CARGA/, /FECHA.*RECARGA/, /FECHA.*TICKET/, /FECHA.*HORA/, /^FECHA\b/, /DATE/] },
+  { key: 'odoInicio', patterns: [/ODO.*INI/, /ODOMETRO.*INI/, /KM.*INI/, /KILOMETRAJE.*INI/] },
+  { key: 'odoFin', patterns: [/ODO.*FIN/, /ODOMETRO.*FIN/, /KM.*FIN/, /KILOMETRAJE.*FIN/] },
   { key: 'odometro', patterns: [/ODOMETRO/, /KILOMETRAJE/, /^KM ACTUAL$/, /^ODO$/, /^KM$/] },
-  { key: 'km', patterns: [/KM.*RECORRIDOS/, /RECORRIDO/, /DISTANCIA/] },
+  { key: 'km', patterns: [/KM.*RECORRIDO/, /RECORRIDO/, /DISTANCIA/] },
   { key: 'litros', patterns: [/LITRO/, /^LTS$/, /^LT$/, /CANTIDAD.*L/, /VOLUMEN/] },
-  { key: 'precioLitro', patterns: [/PRECIO/, /COSTO.*LITRO/, /P U/, /UNITARIO/] },
-  { key: 'importe', patterns: [/IMPORTE/, /MONTO/, /^TOTAL$/, /COSTO/, /GASTO/, /PAGO/, /CARGO/, /AMOUNT/] },
+  { key: 'precioLitro', patterns: [/PRECIO/, /COSTO.*LITRO/, /POR.*LITRO/, /P U/, /UNITARIO/] },
+  { key: 'importe', patterns: [/IMPORTE/, /MONTO/, /^TOTAL\b/, /COSTO/, /GASTO/, /PAGO/, /CARGO/, /AMOUNT/] },
   { key: 'moneda', patterns: [/MONEDA/, /DIVISA/, /CURRENCY/] },
   { key: 'estacion', patterns: [/ESTACION/, /GASOLINERA/, /PROVEEDOR/, /PEMEX/, /LUGAR/, /EXPENDIO/] },
   { key: 'ticket', patterns: [/TICKET/, /FOLIO/, /FACTURA/, /COMPROBANTE/, /RECIBO/, /NOTA.*VENTA/, /REFERENCIA/] },
-  { key: 'conductor', patterns: [/CONDUCTOR/, /CHOFER/, /OPERADOR/, /USUARIO/, /RESPONSABLE/, /QUIEN/, /NOMBRE$/] },
+  { key: 'conductor', patterns: [/CONDUCTOR/, /CHOFER/, /OPERADOR/, /USUARIO/, /RESPONSABLE/, /QUIEN/] },
   { key: 'combustible', patterns: [/TIPO.*COMBUS/, /^COMBUSTIBLE$/, /GASOLINA/, /PRODUCTO/] },
   { key: 'observaciones', patterns: [/OBSERVACION/, /COMENTARIO/, /NOTA/, /DETALLE/, /MOTIVO/, /RUTA/] },
 ];
@@ -839,7 +854,7 @@ export function detectVehicleSheetLayout(
     const currentMap: Partial<Record<VehicleSheetFieldKey, number>> = {};
     for (let c = 0; c < row.length; c++) {
       const h = normalizeHeader(row[c]);
-      if (!h) continue;
+      if (!h || isAuditMetaHeader(h)) continue;
       for (const matcher of VEHICLE_SHEET_MATCHERS) {
         if (currentMap[matcher.key] !== undefined) continue;
         if (matcher.patterns.some((p) => p.test(h))) {
@@ -861,7 +876,7 @@ export function detectVehicleSheetLayout(
     }
   }
 
-  if (bestRow >= 0 && bestScore >= 3) {
+  if (bestRow >= 0 && bestScore >= 2) {
     return { headerRowIndex: bestRow, dataStartRow: bestRow + 2, columns: bestMap };
   }
   return null;
@@ -880,7 +895,7 @@ export function detectTripSheetLayout(
     const currentMap: Partial<Record<TripSheetFieldKey, number>> = {};
     for (let c = 0; c < row.length; c++) {
       const h = normalizeHeader(row[c]);
-      if (!h) continue;
+      if (!h || isAuditMetaHeader(h)) continue;
       for (const matcher of TRIP_SHEET_MATCHERS) {
         if (currentMap[matcher.key] !== undefined) continue;
         if (matcher.patterns.some((p) => p.test(h))) {
@@ -921,7 +936,7 @@ export function detectFuelSheetLayout(
     const currentMap: Partial<Record<FuelSheetFieldKey, number>> = {};
     for (let c = 0; c < row.length; c++) {
       const h = normalizeHeader(row[c]);
-      if (!h) continue;
+      if (!h || isAuditMetaHeader(h)) continue;
       for (const matcher of FUEL_SHEET_MATCHERS) {
         if (currentMap[matcher.key] !== undefined) continue;
         if (matcher.patterns.some((p) => p.test(h))) {
@@ -953,6 +968,25 @@ export function detectFuelSheetLayout(
     return { headerRowIndex: bestRow, dataStartRow: bestRow + 2, columns: bestMap };
   }
   return null;
+}
+
+function extractJsonObjectsFromSheet(values: string[][]): Array<Record<string, unknown>> {
+  const found: Array<Record<string, unknown>> = [];
+  for (const row of values) {
+    for (const cell of row) {
+      const trimmed = String(cell ?? '').trim();
+      if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) continue;
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          found.push(parsed);
+        }
+      } catch {
+        // Ignore non-JSON cells
+      }
+    }
+  }
+  return found;
 }
 
 function normalizeFuelType(raw: unknown): 'Gasolina' | 'Diésel' | 'Híbrido' {
@@ -1058,11 +1092,48 @@ function resolveOrCreateVehicle(
 export function parseVehiclesFromSheetValues(values: string[][]): FleetVehicle[] {
   if (!values.length) return [];
   const layout = detectVehicleSheetLayout(values);
-  if (!layout) return [];
-  const cols = layout.columns;
   const vehicles: FleetVehicle[] = [];
   const seenIds = new Set<string>();
 
+  if (!layout) {
+    // Fallback for Apps Script sheets that store JSON record payloads in cells
+    const jsonRecords = extractJsonObjectsFromSheet(values);
+    for (let i = 0; i < jsonRecords.length; i++) {
+      const rec = jsonRecords[i];
+      const rawPlacas = String(rec.placas ?? '').trim();
+      const rawNombre = String(rec.alias ?? rec.nombre ?? '').trim();
+      if (!rawPlacas && !rawNombre) continue;
+      const placas = normalizePlate(rawPlacas || rawNombre || `VEH-${i + 1}`);
+      const baseId = rec.id
+        ? sanitizeSheetId(String(rec.id), `SH-VEH-${i + 1}`)
+        : sanitizeSheetId(`SH-VEH-${placas}`, `SH-VEH-${i + 1}`);
+      const id = seenIds.has(baseId) ? `${baseId}-${i + 1}` : baseId;
+      seenIds.add(id);
+      const parsedYear = Math.round(parseSheetNumber(rec.ano ?? rec.anio));
+      const anio =
+        parsedYear >= 1950 && parsedYear <= new Date().getFullYear() + 2
+          ? parsedYear
+          : new Date().getFullYear();
+      vehicles.push({
+        id,
+        placas,
+        nombre: rawNombre || `${String(rec.marca ?? '')} ${String(rec.modelo ?? '')}`.trim() || placas,
+        marca: String(rec.marca ?? '').trim() || 'ISS',
+        modelo: String(rec.modelo ?? '').trim() || 'Unidad',
+        anio,
+        area: String(rec.area ?? '').trim() || 'Operaciones',
+        combustible: normalizeFuelType(rec.combustible),
+        estado:
+          rec.activo === false || /INACTIVO|BAJA|FALSE/i.test(String(rec.estado ?? ''))
+            ? 'INACTIVO'
+            : 'ACTIVO',
+        notas: String(rec.notas ?? '').trim(),
+      });
+    }
+    return vehicles;
+  }
+
+  const cols = layout.columns;
   for (let i = layout.headerRowIndex + 1; i < values.length; i++) {
     const row = values[i] || [];
     const get = (k: VehicleSheetFieldKey) => {
@@ -1086,12 +1157,13 @@ export function parseVehiclesFromSheetValues(values: string[][]): FleetVehicle[]
     seenIds.add(id);
 
     const parsedYear = Math.round(parseSheetNumber(get('anio')));
-    const anio = parsedYear >= 1950 && parsedYear <= new Date().getFullYear() + 2
-      ? parsedYear
-      : new Date().getFullYear();
+    const anio =
+      parsedYear >= 1950 && parsedYear <= new Date().getFullYear() + 2
+        ? parsedYear
+        : new Date().getFullYear();
 
     const statusStr = get('estado').toUpperCase();
-    const estado: VehicleStatus = /INACTIVO|BAJA|TALLER|FUERA/.test(statusStr)
+    const estado: VehicleStatus = /^(FALSE|FALSO|NO|0)$|INACTIVO|BAJA|TALLER|FUERA/.test(statusStr)
       ? 'INACTIVO'
       : 'ACTIVO';
 
@@ -1119,11 +1191,50 @@ export function parseTripsFromSheetValues(
   const vehicles = [...existingVehicles];
   if (!values.length) return { trips: [], vehicles };
   const layout = detectTripSheetLayout(values);
-  if (!layout) return { trips: [], vehicles };
-  const cols = layout.columns;
   const trips: VehicleTrip[] = [];
   const seenIds = new Set<string>();
 
+  if (!layout) {
+    // Fallback for Apps Script sheets that store JSON record payloads in cells
+    const jsonRecords = extractJsonObjectsFromSheet(values);
+    for (let i = 0; i < jsonRecords.length; i++) {
+      const rec = jsonRecords[i];
+      const inicio = normalizeSheetDateTimeIso(rec.inicio, '08:00');
+      if (!inicio) continue;
+      const fin = normalizeSheetDateTimeIso(rec.fin ?? rec.inicio, '18:00') || inicio;
+      const odoInicio = parseSheetNumber(rec.odoInicio);
+      const odoFin = parseSheetNumber(rec.odoFin);
+      const km = odoFin >= odoInicio ? vehRound(odoFin - odoInicio, 1) : 0;
+      const vehicle = resolveOrCreateVehicle(
+        vehicles,
+        String(rec.vehicleId ?? ''),
+        String(rec.placas ?? ''),
+        String(rec.unidad ?? rec.alias ?? '')
+      );
+      const baseId = rec.id
+        ? sanitizeSheetId(String(rec.id), `SH-TRP-${i + 1}`)
+        : `SH-TRP-${i + 1}`;
+      const id = seenIds.has(baseId) ? `${baseId}-${i + 1}` : baseId;
+      seenIds.add(id);
+      const recorrido = String(rec.recorrido ?? rec.ruta ?? '').trim();
+      trips.push({
+        id,
+        vehicleId: vehicle.id,
+        inicio,
+        fin,
+        conductor: String(rec.operador ?? rec.conductor ?? '').trim() || 'Operaciones ISS',
+        odoInicio,
+        odoFin: odoFin > 0 ? odoFin : odoInicio + km,
+        km,
+        motivo: String(rec.motivo ?? '').trim() || recorrido || 'Operación portuaria',
+        ruta: recorrido,
+        observaciones: String(rec.notas ?? rec.observaciones ?? '').trim(),
+      });
+    }
+    return { trips, vehicles };
+  }
+
+  const cols = layout.columns;
   for (let i = layout.headerRowIndex + 1; i < values.length; i++) {
     const row = values[i] || [];
     const get = (k: TripSheetFieldKey) => {
@@ -1142,7 +1253,15 @@ export function parseTripsFromSheetValues(
     const rawKm = parseSheetNumber(get('km'));
     const conductor = get('conductor');
 
-    if (!rawInicio && !rawFecha && !rawPlacas && !rawUnidad && odoInicio === 0 && odoFin === 0) {
+    if (
+      !rawInicio &&
+      !rawFecha &&
+      !rawVehId &&
+      !rawPlacas &&
+      !rawUnidad &&
+      odoInicio === 0 &&
+      odoFin === 0
+    ) {
       continue;
     }
 
@@ -1152,8 +1271,19 @@ export function parseTripsFromSheetValues(
       normalizeSheetDateTimeIso(rawFin || rawFecha || rawInicio, '18:00', get('horaFin')) ||
       inicio;
 
-    const km = rawKm > 0 ? vehRound(rawKm, 1) : odoFin > odoInicio ? vehRound(odoFin - odoInicio, 1) : 0;
-    if (km === 0 && odoInicio === 0 && odoFin === 0 && !conductor && !get('motivo') && !get('ruta')) {
+    const km =
+      rawKm > 0 ? vehRound(rawKm, 1) : odoFin > odoInicio ? vehRound(odoFin - odoInicio, 1) : 0;
+    const rutaText = get('ruta');
+    const motivoText = get('motivo');
+    if (
+      km === 0 &&
+      odoInicio === 0 &&
+      odoFin === 0 &&
+      !conductor &&
+      !motivoText &&
+      !rutaText &&
+      !rawVehId
+    ) {
       continue;
     }
 
@@ -1175,8 +1305,8 @@ export function parseTripsFromSheetValues(
       odoInicio,
       odoFin: odoFin > 0 ? odoFin : odoInicio + km,
       km,
-      motivo: get('motivo') || 'Operación portuaria',
-      ruta: get('ruta'),
+      motivo: motivoText || rutaText || 'Operación portuaria',
+      ruta: rutaText || motivoText,
       observaciones: get('observaciones'),
     });
   }
@@ -1192,12 +1322,49 @@ export function parseFuelFillsFromSheetValues(
   const vehicles = [...existingVehicles];
   if (!values.length) return { fills: [], vehicles, derivedTrips: [] };
   const layout = detectFuelSheetLayout(values);
-  if (!layout) return { fills: [], vehicles, derivedTrips: [] };
-  const cols = layout.columns;
   const fills: FuelFill[] = [];
   const derivedTrips: VehicleTrip[] = [];
   const seenIds = new Set<string>();
 
+  if (!layout) {
+    // Fallback for Apps Script sheets that store JSON record payloads in cells
+    const jsonRecords = extractJsonObjectsFromSheet(values);
+    for (let i = 0; i < jsonRecords.length; i++) {
+      const rec = jsonRecords[i];
+      const litros = parseSheetNumber(rec.litros);
+      const importe = parseSheetNumber(rec.costo ?? rec.importe);
+      const fecha = normalizeSheetDateTimeIso(rec.fecha, '12:00');
+      if (!fecha || (litros === 0 && importe === 0)) continue;
+      const vehicle = resolveOrCreateVehicle(
+        vehicles,
+        String(rec.vehicleId ?? ''),
+        String(rec.placas ?? ''),
+        String(rec.unidad ?? rec.alias ?? '')
+      );
+      const baseId = rec.id
+        ? sanitizeSheetId(String(rec.id), `SH-FUL-${i + 1}`)
+        : `SH-FUL-${i + 1}`;
+      const id = seenIds.has(baseId) ? `${baseId}-${i + 1}` : baseId;
+      seenIds.add(id);
+      const moneda: CurrencyCode = String(rec.moneda ?? '').toUpperCase() === 'USD' ? 'USD' : 'MXN';
+      fills.push({
+        id,
+        vehicleId: vehicle.id,
+        fecha,
+        odometro: parseSheetNumber(rec.odometro),
+        litros: vehRound(litros, 2),
+        importe: vehRound(importe, 2),
+        moneda,
+        estacion: String(rec.estacion ?? '').trim() || 'Estación registrada',
+        ticket: String(rec.ticket ?? '').trim(),
+        conductor: String(rec.operador ?? rec.conductor ?? '').trim() || 'Operaciones ISS',
+        observaciones: String(rec.notas ?? rec.observaciones ?? '').trim(),
+      });
+    }
+    return { fills, vehicles, derivedTrips };
+  }
+
+  const cols = layout.columns;
   for (let i = layout.headerRowIndex + 1; i < values.length; i++) {
     const row = values[i] || [];
     const get = (k: FuelSheetFieldKey) => {
@@ -1313,7 +1480,7 @@ export function pickSuggestedSheets(sheetNames: string[]): {
       .trim();
 
   const isFleetOrFuelSheet = (name: string) =>
-    /vehic|flotilla|flota\s*vehic|unidad|autos|combus|gasolina|diesel|recarga|recorrido|viaje|^usos$|uso\s*de\s*vehic|kilometraje/.test(
+    /vehic|flotilla|flota\s*vehic|unidad|autos|combus|gasolina|diesel|recarga|recorrido|viaje|^usos$|uso.*vehic|kilometraje/.test(
       norm(name)
     );
 
@@ -1353,30 +1520,41 @@ export function pickSuggestedSheets(sheetNames: string[]): {
     (name) => name !== vesselsSheet && name !== requirementsSheet && !isHelperSheet(name)
   );
 
-  // 1) Fuel / Recargas tab
+  // 1) Fuel / Recargas tab (prioritize exact ISS_Cargas_Combustible)
   const fuelSheet =
+    fleetCandidates.find((name) => /iss.*cargas.*combus|cargas.*combus/.test(norm(name))) ||
     fleetCandidates.find((name) =>
-      /combus|recarga|gasolina|diesel|cargas.*combus|control.*combus|tickets/.test(norm(name))
-    ) || '';
+      /combus|recarga|gasolina|diesel|control.*combus|tickets/.test(norm(name))
+    ) ||
+    '';
 
-  // 2) Trips / Usos / Recorridos tab
+  // 2) Trips / Usos / Recorridos tab (prioritize exact ISS_Usos_Vehiculares)
   const tripsSheet =
+    fleetCandidates.find(
+      (name) => name !== fuelSheet && /iss.*usos.*vehic|usos.*vehic/.test(norm(name))
+    ) ||
     fleetCandidates.find(
       (name) =>
         name !== fuelSheet &&
         /uso.*vehic|^usos$|recorrido|viajes|bitacora.*vehic|kilometraje|salidas.*vehic/.test(
           norm(name)
         )
-    ) || '';
+    ) ||
+    '';
 
-  // 3) Vehicles / Flotilla / Unidades tab
+  // 3) Vehicles / Flotilla / Unidades tab (prioritize exact ISS_Vehiculos_Control)
   const vehiclesSheet =
+    fleetCandidates.find(
+      (name) =>
+        name !== fuelSheet && name !== tripsSheet && /iss.*vehic.*control/.test(norm(name))
+    ) ||
     fleetCandidates.find(
       (name) =>
         name !== fuelSheet &&
         name !== tripsSheet &&
         /vehic|flotilla|flota.*vehic|unidad|autos|parque/.test(norm(name))
-    ) || '';
+    ) ||
+    '';
 
   return { vesselsSheet, requirementsSheet, vehiclesSheet, tripsSheet, fuelSheet };
 }

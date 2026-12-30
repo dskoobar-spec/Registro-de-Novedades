@@ -256,3 +256,72 @@ test('parses single combined Combustible sheet, auto-synthesizes vehicles, skips
   assert.equal(result.derivedTrips[0].vehicleId, result.vehicles[0].id);
   assert.equal(result.derivedTrips[0].km, 280);
 });
+
+test('detects and parses exact ISS_Vehiculos_Control, ISS_Usos_Vehiculares, and ISS_Cargas_Combustible schemas', () => {
+  const picked = pickSuggestedSheets([
+    'Pegar Correo',
+    'Control Marítimo',
+    'Registro General',
+    'ISS_Vehiculos_Control',
+    'ISS_Usos_Vehiculares',
+    'ISS_Cargas_Combustible',
+  ]);
+  assert.equal(picked.vehiclesSheet, 'ISS_Vehiculos_Control');
+  assert.equal(picked.tripsSheet, 'ISS_Usos_Vehiculares');
+  assert.equal(picked.fuelSheet, 'ISS_Cargas_Combustible');
+
+  const vehRows = [
+    ['VEHICULO_ID', 'UNIDAD / NOMBRE DEL VEHÍCULO', 'PLACAS', 'MARCA', 'MODELO', 'AÑO', 'COMBUSTIBLE', 'ACTUALIZADO'],
+    ['V-1001', 'Hilux Blanca', 'XAA-901-B', 'Toyota', 'Hilux', '2025', 'Gasolina', '2026-12-20T10:00'],
+  ];
+  const vehicles = parseVehiclesFromSheetValues(vehRows);
+  assert.equal(vehicles.length, 1);
+  assert.equal(vehicles[0].id, 'V-1001');
+  assert.equal(vehicles[0].nombre, 'Hilux Blanca');
+  assert.equal(vehicles[0].placas, 'XAA-901-B');
+
+  const tripRows = [
+    ['ID', 'VEHICULO_ID', 'OPERADOR', 'INICIO DE USO', 'FIN DE USO', 'ODO. INICIAL', 'ODO. FINAL', 'RECORRIDO / MOTIVO', 'NOTAS'],
+    ['T-2001', 'V-1001', 'Jose Martinez', '2026-12-20T09:00', '2026-12-20T11:30', '10500', '10542.5', 'Oficina · Pajaritos · Oficina', 'Sin novedad'],
+  ];
+  const tripsRes = parseTripsFromSheetValues(tripRows, vehicles);
+  assert.equal(tripsRes.trips.length, 1);
+  assert.equal(tripsRes.trips[0].vehicleId, 'V-1001');
+  assert.equal(tripsRes.trips[0].km, 42.5);
+  assert.equal(tripsRes.trips[0].ruta, 'Oficina · Pajaritos · Oficina');
+
+  const fuelRows = [
+    ['ID', 'VEHICULO_ID', 'OPERADOR', 'FECHA Y HORA DE CARGA', 'ODÓMETRO AL CARGAR (KM)', 'LITROS CARGADOS', 'IMPORTE TOTAL', 'MONEDA', 'N.º DE TICKET O FACTURA', 'NOTAS'],
+    ['F-3001', 'V-1001', 'Jose Martinez', '20/12/2026 02:15 p. m.', '10545', '40.5', '1012.50', 'MXN', 'TK-5501', 'Carga parcial'],
+  ];
+  const fuelRes = parseFuelFillsFromSheetValues(fuelRows, tripsRes.vehicles, false);
+  assert.equal(fuelRes.fills.length, 1);
+  assert.equal(fuelRes.fills[0].vehicleId, 'V-1001');
+  assert.equal(fuelRes.fills[0].fecha, '2026-12-20T14:15');
+  assert.equal(fuelRes.fills[0].litros, 40.5);
+  assert.equal(fuelRes.fills[0].importe, 1012.5);
+  assert.equal(fuelRes.fills[0].ticket, 'TK-5501');
+
+  // Also test JSON-cell fallback format
+  const jsonFuelRows = [
+    ['KEY', 'PAYLOAD'],
+    [
+      'F-3002',
+      JSON.stringify({
+        id: 'F-3002',
+        vehicleId: 'V-1001',
+        operador: 'Ana Ahuet',
+        fecha: '2026-12-21T16:00',
+        odometro: 10620,
+        litros: 30,
+        costo: 750,
+        moneda: 'MXN',
+        ticket: 'TK-5502',
+      }),
+    ],
+  ];
+  const jsonFuelRes = parseFuelFillsFromSheetValues(jsonFuelRows, vehicles, false);
+  assert.equal(jsonFuelRes.fills.length, 1);
+  assert.equal(jsonFuelRes.fills[0].id, 'F-3002');
+  assert.equal(jsonFuelRes.fills[0].importe, 750);
+});
