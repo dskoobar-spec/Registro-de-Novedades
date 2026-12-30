@@ -62,6 +62,9 @@ interface AdminStudioModalProps {
     spreadsheetUrl?: string;
     vesselsSheetName?: string;
     requirementsSheetName?: string;
+    vehiclesSheetName?: string;
+    tripsSheetName?: string;
+    fuelSheetName?: string;
   }) => Promise<void>;
   onPushPendingToSheets: () => void;
   onGoogleSignOut: () => Promise<void>;
@@ -137,6 +140,9 @@ export function AdminStudioModal({
   const [spreadsheetUrlDraft, setSpreadsheetUrlDraft] = useState(sheetsConfig.spreadsheetUrl);
   const [vesselsSheetDraft, setVesselsSheetDraft] = useState(sheetsConfig.vesselsSheetName);
   const [reqSheetDraft, setReqSheetDraft] = useState(sheetsConfig.requirementsSheetName);
+  const [vehiclesSheetDraft, setVehiclesSheetDraft] = useState(sheetsConfig.vehiclesSheetName || '');
+  const [tripsSheetDraft, setTripsSheetDraft] = useState(sheetsConfig.tripsSheetName || '');
+  const [fuelSheetDraft, setFuelSheetDraft] = useState(sheetsConfig.fuelSheetName || '');
   const [autoSyncDraft, setAutoSyncDraft] = useState(sheetsConfig.autoSync);
   const [savedToast, setSavedToast] = useState(false);
   const [photoError, setPhotoError] = useState('');
@@ -168,6 +174,9 @@ export function AdminStudioModal({
     setSpreadsheetUrlDraft(sheetsConfig.spreadsheetUrl);
     setVesselsSheetDraft(sheetsConfig.vesselsSheetName);
     setReqSheetDraft(sheetsConfig.requirementsSheetName);
+    setVehiclesSheetDraft(sheetsConfig.vehiclesSheetName || '');
+    setTripsSheetDraft(sheetsConfig.tripsSheetName || '');
+    setFuelSheetDraft(sheetsConfig.fuelSheetName || '');
     setAutoSyncDraft(sheetsConfig.autoSync);
     setSavedToast(false);
     setPhotoError('');
@@ -181,7 +190,16 @@ export function AdminStudioModal({
   useEffect(() => {
     setVesselsSheetDraft(sheetsConfig.vesselsSheetName);
     setReqSheetDraft(sheetsConfig.requirementsSheetName);
-  }, [sheetsConfig.vesselsSheetName, sheetsConfig.requirementsSheetName]);
+    setVehiclesSheetDraft(sheetsConfig.vehiclesSheetName || '');
+    setTripsSheetDraft(sheetsConfig.tripsSheetName || '');
+    setFuelSheetDraft(sheetsConfig.fuelSheetName || '');
+  }, [
+    sheetsConfig.vesselsSheetName,
+    sheetsConfig.requirementsSheetName,
+    sheetsConfig.vehiclesSheetName,
+    sheetsConfig.tripsSheetName,
+    sheetsConfig.fuelSheetName,
+  ]);
 
   const updateField = <K extends keyof SiteContentConfig>(key: K, value: SiteContentConfig[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -324,6 +342,9 @@ export function AdminStudioModal({
       spreadsheetId: id,
       vesselsSheetName: vesselsSheetDraft,
       requirementsSheetName: reqSheetDraft,
+      vehiclesSheetName: vehiclesSheetDraft,
+      tripsSheetName: tripsSheetDraft,
+      fuelSheetName: fuelSheetDraft,
       autoSync: autoSyncDraft,
     });
     setSavedToast(true);
@@ -891,42 +912,100 @@ export function AdminStudioModal({
 
               {/* Dynamic Sheet Tab Pickers once connected */}
               {sheetsConfig.availableSheets.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <label className="block">
-                    <span className="text-[12px] font-medium text-[#6e6e73]">
-                      Pestaña de Buques / Operaciones
-                    </span>
-                    <select
-                      value={vesselsSheetDraft}
-                      onChange={(e) => setVesselsSheetDraft(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] text-[#1d1d1f]"
-                    >
-                      <option value="">— Seleccionar pestaña —</option>
-                      {sheetsConfig.availableSheets.map((name) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                <div className="space-y-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <label className="block">
+                      <span className="text-[12px] font-medium text-[#6e6e73]">
+                        Pestaña de Buques / Operaciones
+                      </span>
+                      <select
+                        value={vesselsSheetDraft}
+                        onChange={(e) => setVesselsSheetDraft(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] text-[#1d1d1f]"
+                      >
+                        <option value="">— Seleccionar pestaña —</option>
+                        {sheetsConfig.availableSheets.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
 
-                  <label className="block">
-                    <span className="text-[12px] font-medium text-[#6e6e73]">
-                      Pestaña de Requerimientos / Correos
-                    </span>
-                    <select
-                      value={reqSheetDraft}
-                      onChange={(e) => setReqSheetDraft(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] text-[#1d1d1f]"
-                    >
-                      <option value="">— Seleccionar pestaña —</option>
-                      {sheetsConfig.availableSheets.map((name) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                    <label className="block">
+                      <span className="text-[12px] font-medium text-[#6e6e73]">
+                        Pestaña de Requerimientos / Correos
+                      </span>
+                      <select
+                        value={reqSheetDraft}
+                        onChange={(e) => setReqSheetDraft(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] text-[#1d1d1f]"
+                      >
+                        <option value="">— Seleccionar pestaña —</option>
+                        {sheetsConfig.availableSheets.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-1 border-t border-[#e8e8ed]">
+                    <label className="block">
+                      <span className="text-[12px] font-medium text-[#6e6e73]">
+                        Pestaña de Combustible / Recargas
+                      </span>
+                      <select
+                        value={fuelSheetDraft}
+                        onChange={(e) => setFuelSheetDraft(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] text-[#1d1d1f]"
+                      >
+                        <option value="">— Auto-detectar —</option>
+                        {sheetsConfig.availableSheets.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block">
+                      <span className="text-[12px] font-medium text-[#6e6e73]">
+                        Pestaña de Vehículos / Flotilla
+                      </span>
+                      <select
+                        value={vehiclesSheetDraft}
+                        onChange={(e) => setVehiclesSheetDraft(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] text-[#1d1d1f]"
+                      >
+                        <option value="">— Auto-detectar —</option>
+                        {sheetsConfig.availableSheets.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block">
+                      <span className="text-[12px] font-medium text-[#6e6e73]">
+                        Pestaña de Usos / Recorridos
+                      </span>
+                      <select
+                        value={tripsSheetDraft}
+                        onChange={(e) => setTripsSheetDraft(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] text-[#1d1d1f]"
+                      >
+                        <option value="">— Auto-detectar —</option>
+                        {sheetsConfig.availableSheets.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
                 </div>
               )}
 
@@ -961,12 +1040,18 @@ export function AdminStudioModal({
                         spreadsheetId: id,
                         vesselsSheetName: vesselsSheetDraft,
                         requirementsSheetName: reqSheetDraft,
+                        vehiclesSheetName: vehiclesSheetDraft,
+                        tripsSheetName: tripsSheetDraft,
+                        fuelSheetName: fuelSheetDraft,
                         autoSync: autoSyncDraft,
                       });
                       void onSyncSheetsNow({
                         spreadsheetUrl: cleaned,
                         vesselsSheetName: vesselsSheetDraft,
                         requirementsSheetName: reqSheetDraft,
+                        vehiclesSheetName: vehiclesSheetDraft,
+                        tripsSheetName: tripsSheetDraft,
+                        fuelSheetName: fuelSheetDraft,
                       });
                     }}
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#0071e3] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#0077ed] disabled:opacity-40"
@@ -1001,7 +1086,7 @@ export function AdminStudioModal({
             </form>
 
             {/* How direct connection works */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-1">
               <div className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] p-4">
                 <p className="text-[12px] font-semibold text-[#0071e3]">Canal 1 · Operaciones</p>
                 <p className="mt-1 font-display text-[14.5px] font-semibold text-[#1d1d1f]">
@@ -1012,12 +1097,27 @@ export function AdminStudioModal({
                 </p>
               </div>
               <div className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] p-4">
-                <p className="text-[12px] font-semibold text-[#0071e3]">Canal 2 · Requerimientos y Correos</p>
+                <p className="text-[12px] font-semibold text-[#0071e3]">Canal 2 · Requerimientos</p>
                 <p className="mt-1 font-display text-[14.5px] font-semibold text-[#1d1d1f]">
                   {sheetsConfig.requirementsSheetName || 'Pestaña de Registro General'}
                 </p>
                 <p className="mt-1 text-[12.5px] text-[#6e6e73] leading-relaxed">
                   Los registros creados por tus operadores quedan marcados para enviarse a tu hoja de cálculo cuando tú lo confirmes.
+                </p>
+              </div>
+              <div className="rounded-2xl border border-[#e8e8ed] bg-[#fbfbfd] p-4">
+                <p className="text-[12px] font-semibold text-[#0071e3]">Canal 3 · Combustible y Flotilla</p>
+                <p className="mt-1 font-display text-[14.5px] font-semibold text-[#1d1d1f]">
+                  {[
+                    sheetsConfig.fuelSheetName,
+                    sheetsConfig.tripsSheetName,
+                    sheetsConfig.vehiclesSheetName,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Auto-detección de pestañas'}
+                </p>
+                <p className="mt-1 text-[12.5px] text-[#6e6e73] leading-relaxed">
+                  Lee recargas de combustible, recorridos y flotilla vehicular automáticamente, creando las unidades faltantes sin huérfanos.
                 </p>
               </div>
             </div>

@@ -9,7 +9,10 @@ import {
   mapSheetPendienteToRequirement,
   normalizeAgencyDivision,
   normalizeSheetDate,
+  parseFuelFillsFromSheetValues,
   parseRequirementsFromSheetValues,
+  parseTripsFromSheetValues,
+  parseVehiclesFromSheetValues,
   parseVesselsFromSheetValues,
   pickSuggestedSheets,
 } from './sheetsSync.ts';
@@ -167,4 +170,89 @@ test('maps Control Marítimo row and Registro General row helpers', () => {
   );
   assert.equal(req.puerto, 'Dos Bocas');
   assert.equal(req.buque, 'MT SOLARIS');
+});
+
+test('suggests Vehicles, Trips, and Fuel tabs alongside Maritime and Requirements without collisions', () => {
+  const picked = pickSuggestedSheets([
+    'Pegar Correo',
+    'Control Marítimo',
+    'Registro General',
+    'Vehículos',
+    'Usos',
+    'Combustible',
+  ]);
+  assert.equal(picked.vesselsSheet, 'Control Marítimo');
+  assert.equal(picked.requirementsSheet, 'Registro General');
+  assert.equal(picked.vehiclesSheet, 'Vehículos');
+  assert.equal(picked.tripsSheet, 'Usos');
+  assert.equal(picked.fuelSheet, 'Combustible');
+
+  const singleFuelTab = pickSuggestedSheets([
+    'Control Marítimo',
+    'Registro General',
+    'Control Combustible',
+  ]);
+  assert.equal(singleFuelTab.vesselsSheet, 'Control Marítimo');
+  assert.equal(singleFuelTab.requirementsSheet, 'Registro General');
+  assert.equal(singleFuelTab.fuelSheet, 'Control Combustible');
+  assert.equal(singleFuelTab.vehiclesSheet, '');
+  assert.equal(singleFuelTab.tripsSheet, '');
+});
+
+test('parses Vehicles, Trips, and Fuel Fills across separate tabs and links vehicles by plate', () => {
+  const vehicleRows = [
+    ['ID', 'PLACAS', 'UNIDAD', 'MARCA', 'MODELO', 'AÑO', 'AREA', 'COMBUSTIBLE', 'ESTATUS'],
+    ['VEH-01', 'ver-512-b', 'Hilux Coatzacoalcos', 'Toyota', 'Hilux', '2024', 'Coatzacoalcos', 'Diésel', 'ACTIVO'],
+  ];
+  const vehicles = parseVehiclesFromSheetValues(vehicleRows);
+  assert.equal(vehicles.length, 1);
+  assert.equal(vehicles[0].id, 'VEH-01');
+  assert.equal(vehicles[0].placas, 'VER-512-B');
+  assert.equal(vehicles[0].combustible, 'Diésel');
+
+  const tripRows = [
+    ['PLACAS', 'INICIO', 'FIN', 'CONDUCTOR', 'ODO INICIO', 'ODO FIN', 'MOTIVO', 'RUTA'],
+    ['VER-512-B', '14/11/2026 08:30', '14/11/2026 11:00', 'Carlos Vera', '12,400', '12,445.5', 'Abordaje buque', 'Oficina - Pajaritos'],
+  ];
+  const parsedTrips = parseTripsFromSheetValues(tripRows, vehicles);
+  assert.equal(parsedTrips.trips.length, 1);
+  assert.equal(parsedTrips.trips[0].vehicleId, 'VEH-01');
+  assert.equal(parsedTrips.trips[0].km, 45.5);
+  assert.equal(parsedTrips.trips[0].inicio, '2026-11-14T08:30');
+
+  const fuelRows = [
+    ['FECHA', 'PLACAS', 'ODOMETRO', 'LITROS', 'IMPORTE', 'MONEDA', 'ESTACION', 'TICKET', 'CONDUCTOR'],
+    ['14/11/2026 12:15', 'VER-512-B', '12,450', '42.5 L', '$1,083.75', 'MXN', 'Pemex Pajaritos', 'TK-8821', 'Carlos Vera'],
+  ];
+  const parsedFills = parseFuelFillsFromSheetValues(fuelRows, parsedTrips.vehicles, false);
+  assert.equal(parsedFills.fills.length, 1);
+  assert.equal(parsedFills.fills[0].vehicleId, 'VEH-01');
+  assert.equal(parsedFills.fills[0].litros, 42.5);
+  assert.equal(parsedFills.fills[0].importe, 1083.75);
+  assert.equal(parsedFills.fills[0].fecha, '2026-11-14T12:15');
+  assert.equal(parsedFills.vehicles.length, 1);
+});
+
+test('parses single combined Combustible sheet, auto-synthesizes vehicles, skips totals, and derives trips', () => {
+  const combinedFuelRows = [
+    ['REPORTE MENSUAL DE COMBUSTIBLE'],
+    ['FECHA', 'UNIDAD', 'KM INICIAL', 'KM FINAL', 'LITROS', 'PRECIO POR LITRO', 'ESTACION', 'CONDUCTOR', 'TICKET'],
+    ['10-nov-2026', 'NP300 Blanca (YZA-456)', '45,100', '45,380', '35', '$24.50', 'BP Coatzacoalcos', 'Ana Ahuet', 'F-104'],
+    ['TOTAL', '', '', '', '35', '', '', '', ''],
+  ];
+
+  const result = parseFuelFillsFromSheetValues(combinedFuelRows, [], true);
+  assert.equal(result.vehicles.length, 1);
+  assert.equal(result.vehicles[0].nombre, 'NP300 Blanca');
+  assert.equal(result.vehicles[0].placas, 'YZA-456');
+
+  assert.equal(result.fills.length, 1);
+  assert.equal(result.fills[0].vehicleId, result.vehicles[0].id);
+  assert.equal(result.fills[0].litros, 35);
+  assert.equal(result.fills[0].importe, 857.5);
+  assert.equal(result.fills[0].odometro, 45380);
+
+  assert.equal(result.derivedTrips.length, 1);
+  assert.equal(result.derivedTrips[0].vehicleId, result.vehicles[0].id);
+  assert.equal(result.derivedTrips[0].km, 280);
 });

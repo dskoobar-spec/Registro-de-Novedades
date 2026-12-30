@@ -320,6 +320,9 @@ export interface SheetsSyncConfig {
   spreadsheetTitle: string;
   vesselsSheetName: string;
   requirementsSheetName: string;
+  vehiclesSheetName?: string;
+  tripsSheetName?: string;
+  fuelSheetName?: string;
   availableSheets: string[];
   autoSync: boolean;
   lastSyncAt: string;

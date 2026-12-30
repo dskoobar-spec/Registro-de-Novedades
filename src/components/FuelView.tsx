@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Download, Fuel, Pencil, Plus, Route, Truck } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Fuel, Pencil, Plus, RefreshCw, Route, Truck } from 'lucide-react';
 import type { CurrencyCode, FleetVehicle, FuelFill, VehicleStatus, VehicleTrip } from '../types/iss.ts';
 import {
   computeFleetFuelReport,
@@ -19,10 +19,22 @@ interface FuelViewProps {
   canLogTripsAndFuel: boolean;
   canManageVehicles: boolean;
   canEditExistingRecords: boolean;
+  isAdminAccount?: boolean;
+  hasSheetsLinked?: boolean;
+  isSyncingSheets?: boolean;
+  fuelSheetLabel?: string;
   activeOperatorName?: string;
+  onSyncSheets?: () => void;
+  onOpenSheetsConfig?: () => void;
   onSaveVehicle: (vehicle: FleetVehicle, isEdit: boolean) => void;
   onSaveTrip: (trip: VehicleTrip, isEdit: boolean) => void;
   onSaveFill: (fill: FuelFill, isEdit: boolean) => void;
+}
+
+function getLocalDateTimeValue(offsetMinutes = 0): string {
+  const d = new Date(Date.now() + offsetMinutes * 60000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function FuelView({
@@ -32,14 +44,30 @@ export function FuelView({
   canLogTripsAndFuel,
   canManageVehicles,
   canEditExistingRecords,
+  isAdminAccount = false,
+  hasSheetsLinked = false,
+  isSyncingSheets = false,
+  fuelSheetLabel,
   activeOperatorName,
+  onSyncSheets,
+  onOpenSheetsConfig,
   onSaveVehicle,
   onSaveTrip,
   onSaveFill,
 }: FuelViewProps) {
   const [selectedVehicleId, setSelectedVehicleId] = useState<string>('ALL');
-  const [selectedMonth, setSelectedMonth] = useState<string>('2026-12');
-  const [activeTab, setActiveTab] = useState<'usos' | 'recargas' | 'resumen' | 'vehiculos'>('usos');
+  const [selectedMonth, setSelectedMonth] = useState<string>('');
+  const [activeTab, setActiveTab] = useState<'usos' | 'recargas' | 'resumen' | 'vehiculos'>(() =>
+    trips.length === 0 && fills.length > 0 ? 'recargas' : 'usos'
+  );
+  const hasAutoSelectedFillsTab = useRef(false);
+
+  useEffect(() => {
+    if (!hasAutoSelectedFillsTab.current && activeTab === 'usos' && trips.length === 0 && fills.length > 0) {
+      hasAutoSelectedFillsTab.current = true;
+      setActiveTab('recargas');
+    }
+  }, [activeTab, trips.length, fills.length]);
 
   // Modals
   const [vehModalOpen, setVehModalOpen] = useState(false);
@@ -65,8 +93,8 @@ export function FuelView({
 
   // Trip form
   const [tVehId, setTVehId] = useState(vehicles[0]?.id || '');
-  const [tInicio, setTInicio] = useState('2026-12-02T10:00');
-  const [tFin, setTFin] = useState('2026-12-02T12:30');
+  const [tInicio, setTInicio] = useState(() => getLocalDateTimeValue(-90));
+  const [tFin, setTFin] = useState(() => getLocalDateTimeValue(0));
   const [tConductor, setTConductor] = useState('');
   const [tOdoInicio, setTOdoInicio] = useState('');
   const [tOdoFin, setTOdoFin] = useState('');
@@ -77,7 +105,7 @@ export function FuelView({
 
   // Fuel fill form
   const [fVehId, setFVehId] = useState(vehicles[0]?.id || '');
-  const [fFecha, setFFecha] = useState('2026-12-02T13:00');
+  const [fFecha, setFFecha] = useState(() => getLocalDateTimeValue(0));
   const [fOdo, setFOdo] = useState('');
   const [fLitros, setFLitros] = useState('');
   const [fImporte, setFImporte] = useState('');
@@ -157,8 +185,8 @@ export function FuelView({
     if (!canLogTripsAndFuel) return;
     setEditingTrip(null);
     setTVehId(selectedVehicleId !== 'ALL' ? selectedVehicleId : vehicles[0]?.id || '');
-    setTInicio('2026-12-02T10:30');
-    setTFin('2026-12-02T12:30');
+    setTInicio(getLocalDateTimeValue(-90));
+    setTFin(getLocalDateTimeValue(0));
     setTConductor(activeOperatorName || '');
     setTOdoInicio('');
     setTOdoFin('');
@@ -213,7 +241,7 @@ export function FuelView({
     if (!canLogTripsAndFuel) return;
     setEditingFill(null);
     setFVehId(selectedVehicleId !== 'ALL' ? selectedVehicleId : vehicles[0]?.id || '');
-    setFFecha('2026-12-02T13:00');
+    setFFecha(getLocalDateTimeValue(0));
     setFOdo('');
     setFLitros('');
     setFImporte('');
@@ -301,6 +329,24 @@ export function FuelView({
         </div>
 
         <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
+          {isAdminAccount && (onSyncSheets || onOpenSheetsConfig) && (
+            <button
+              type="button"
+              disabled={isSyncingSheets}
+              onClick={() => {
+                if (hasSheetsLinked && onSyncSheets) {
+                  onSyncSheets();
+                } else {
+                  onOpenSheetsConfig?.();
+                }
+              }}
+              title={fuelSheetLabel ? `Pestaña actual: ${fuelSheetLabel}` : 'Sincronizar combustible desde Google Sheets'}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#d2d2d7] bg-white px-3.5 py-2 text-[12.5px] font-medium text-[#1d1d1f] whitespace-nowrap shrink-0 hover:bg-[#f5f5f7] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 text-[#0071e3] ${isSyncingSheets ? 'animate-spin' : ''}`} />
+              {isSyncingSheets ? 'Leyendo Sheets…' : 'Traer de Sheets'}
+            </button>
+          )}
           {canLogTripsAndFuel && (
             <>
               <button

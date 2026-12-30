@@ -139,6 +139,9 @@ export interface SharedWorkspaceData {
   spreadsheetTitle?: string;
   vesselsSheetName?: string;
   requirementsSheetName?: string;
+  vehiclesSheetName?: string;
+  tripsSheetName?: string;
+  fuelSheetName?: string;
   lastSyncAt?: string;
   lastSyncMessage?: string;
 }
@@ -244,6 +247,9 @@ export function subscribeWorkspaceConfig(
         vesselsSheetName: typeof d.vesselsSheetName === 'string' ? d.vesselsSheetName : undefined,
         requirementsSheetName:
           typeof d.requirementsSheetName === 'string' ? d.requirementsSheetName : undefined,
+        vehiclesSheetName: typeof d.vehiclesSheetName === 'string' ? d.vehiclesSheetName : undefined,
+        tripsSheetName: typeof d.tripsSheetName === 'string' ? d.tripsSheetName : undefined,
+        fuelSheetName: typeof d.fuelSheetName === 'string' ? d.fuelSheetName : undefined,
         lastSyncAt: typeof d.lastSyncAt === 'string' ? d.lastSyncAt : undefined,
         lastSyncMessage: typeof d.lastSyncMessage === 'string' ? d.lastSyncMessage : undefined,
       });
@@ -756,44 +762,119 @@ export function subscribeFinanceMovementsAdmin(
 export async function refreshOperationalSnapshot(): Promise<{
   vessels: Vessel[];
   requirements: Requirement[];
+  vehicles: FleetVehicle[];
+  vehicleTrips: VehicleTrip[];
+  fuelFills: FuelFill[];
   shiftHandovers: ShiftHandover[];
   dailyReminders: DailyReminder[];
 }> {
   try {
-    const [vesselSnap, reqSnap, handoverSnap, reminderSnap] = await Promise.all([
-      getDocs(
-        query(
-          collection(db, 'vessels'),
-          where('workspaceId', '==', WORKSPACE_ID),
-          limit(COLLECTION_LIMIT)
-        )
-      ),
-      getDocs(
-        query(
-          collection(db, 'requirements'),
-          where('workspaceId', '==', WORKSPACE_ID),
-          limit(COLLECTION_LIMIT)
-        )
-      ),
-      getDocs(
-        query(
-          collection(db, 'shiftHandovers'),
-          where('workspaceId', '==', WORKSPACE_ID),
-          limit(COLLECTION_LIMIT)
-        )
-      ),
-      getDocs(
-        query(
-          collection(db, 'dailyReminders'),
-          where('workspaceId', '==', WORKSPACE_ID),
-          limit(COLLECTION_LIMIT)
-        )
-      ),
-    ]);
+    const [vesselSnap, reqSnap, vehicleSnap, tripSnap, fillSnap, handoverSnap, reminderSnap] =
+      await Promise.all([
+        getDocs(
+          query(
+            collection(db, 'vessels'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(COLLECTION_LIMIT)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'requirements'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(COLLECTION_LIMIT)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'vehicles'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(COLLECTION_LIMIT)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'vehicleTrips'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(COLLECTION_LIMIT)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'fuelFills'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(COLLECTION_LIMIT)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'shiftHandovers'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(COLLECTION_LIMIT)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'dailyReminders'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(COLLECTION_LIMIT)
+          )
+        ),
+      ]);
 
     return {
       vessels: vesselSnap.docs.map((d) => docToVessel(d.data(), d.id)),
       requirements: reqSnap.docs.map((d) => docToRequirement(d.data(), d.id)),
+      vehicles: vehicleSnap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: String(d.id || docSnap.id),
+          placas: String(d.placas || ''),
+          nombre: String(d.nombre || ''),
+          marca: String(d.marca || ''),
+          modelo: String(d.modelo || ''),
+          anio: Number(d.anio || new Date().getFullYear()),
+          area: String(d.area || ''),
+          combustible:
+            d.combustible === 'Diésel' || d.combustible === 'Híbrido'
+              ? d.combustible
+              : 'Gasolina',
+          estado: d.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO',
+          notas: String(d.notas || ''),
+        } as FleetVehicle;
+      }),
+      vehicleTrips: tripSnap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: String(d.id || docSnap.id),
+          vehicleId: String(d.vehicleId || ''),
+          inicio: String(d.inicio || ''),
+          fin: String(d.fin || ''),
+          conductor: String(d.conductor || ''),
+          odoInicio: Number(d.odoInicio || 0),
+          odoFin: Number(d.odoFin || 0),
+          km: Number(d.km || 0),
+          motivo: String(d.motivo || ''),
+          ruta: String(d.ruta || ''),
+          observaciones: String(d.observaciones || ''),
+        } as VehicleTrip;
+      }),
+      fuelFills: fillSnap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: String(d.id || docSnap.id),
+          vehicleId: String(d.vehicleId || ''),
+          fecha: String(d.fecha || ''),
+          odometro: Number(d.odometro || 0),
+          litros: Number(d.litros || 0),
+          importe: Number(d.importe || 0),
+          moneda: d.moneda === 'USD' ? 'USD' : 'MXN',
+          estacion: String(d.estacion || ''),
+          ticket: String(d.ticket || ''),
+          conductor: String(d.conductor || ''),
+          observaciones: String(d.observaciones || ''),
+        } as FuelFill;
+      }),
       shiftHandovers: handoverSnap.docs
         .map((d) => ({
           item: docToShiftHandover(d.data(), d.id),
@@ -810,7 +891,11 @@ export async function refreshOperationalSnapshot(): Promise<{
         .map((x) => x.item),
     };
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'vessels|requirements|shiftHandovers|dailyReminders');
+    handleFirestoreError(
+      err,
+      OperationType.LIST,
+      'vessels|requirements|vehicles|vehicleTrips|fuelFills|shiftHandovers|dailyReminders'
+    );
   }
 }
 
@@ -946,7 +1031,12 @@ export async function saveRequirementToFirestore(
 export async function bulkSyncSheetsPullToFirestore(
   vessels: Vessel[],
   requirements: Requirement[],
-  adminName: string
+  adminName: string,
+  fleetData?: {
+    vehicles?: FleetVehicle[];
+    vehicleTrips?: VehicleTrip[];
+    fuelFills?: FuelFill[];
+  }
 ): Promise<void> {
   const actor: WriteActorContext = {
     isAdmin: true,
@@ -994,7 +1084,9 @@ export async function bulkSyncSheetsPullToFirestore(
     });
   });
 
-  const ops: Array<{ ref: ReturnType<typeof doc>; payload: Record<string, unknown> }> = [];
+  // Phase 1 ops: vessels, requirements, and parent FleetVehicles (vehicles MUST exist in Firestore
+  // before dependent vehicleTrips and fuelFills are committed due to security rule exists() checks).
+  const phase1Ops: Array<{ ref: ReturnType<typeof doc>; payload: Record<string, unknown> }> = [];
 
   for (const v of vessels) {
     const id = sanitizeDocId(v.id, 'SH-VES');
@@ -1002,7 +1094,7 @@ export async function bulkSyncSheetsPullToFirestore(
       ...v,
       checklist: v.checklist ?? existingVesselChecklist.get(id),
     };
-    ops.push({
+    phase1Ops.push({
       ref: doc(db, 'vessels', id),
       payload: buildVesselPayload(mergedVessel, id, actor, existingVesselCreated.get(id) ?? null),
     });
@@ -1022,24 +1114,108 @@ export async function bulkSyncSheetsPullToFirestore(
           ? prevMeta.puerto
           : r.puerto,
     };
-    ops.push({
+    phase1Ops.push({
       ref: doc(db, 'requirements', id),
       payload: buildRequirementPayload(mergedReq, id, actor, existingReqCreated.get(id) ?? null),
+    });
+  }
+
+  const vehicleIdMap = new Map<string, string>();
+  const pulledVehicles = fleetData?.vehicles ?? [];
+  for (const veh of pulledVehicles) {
+    const id = sanitizeDocId(veh.id, 'SH-VEH');
+    vehicleIdMap.set(veh.id, id);
+    const parsedYear = Number(veh.anio);
+    phase1Ops.push({
+      ref: doc(db, 'vehicles', id),
+      payload: {
+        id,
+        workspaceId: WORKSPACE_ID,
+        placas: clampStr(veh.placas, 30),
+        nombre: clampStr(veh.nombre, 120),
+        marca: clampStr(veh.marca, 80),
+        modelo: clampStr(veh.modelo, 80),
+        anio: Number.isFinite(parsedYear) ? parsedYear : new Date().getFullYear(),
+        area: clampStr(veh.area, 120),
+        combustible:
+          veh.combustible === 'Diésel' || veh.combustible === 'Híbrido'
+            ? veh.combustible
+            : 'Gasolina',
+        estado: veh.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO',
+        notas: clampStr(veh.notas, 1000),
+        updatedAt: serverTimestamp(),
+      },
+    });
+  }
+
+  // Phase 2 ops: dependent vehicleTrips and fuelFills (committed strictly AFTER Phase 1 vehicles)
+  const phase2Ops: Array<{ ref: ReturnType<typeof doc>; payload: Record<string, unknown> }> = [];
+
+  for (const trip of fleetData?.vehicleTrips ?? []) {
+    const id = sanitizeDocId(trip.id, 'SH-TRP');
+    const resolvedVehicleId = vehicleIdMap.get(trip.vehicleId) ?? sanitizeDocId(trip.vehicleId, 'SH-VEH');
+    phase2Ops.push({
+      ref: doc(db, 'vehicleTrips', id),
+      payload: {
+        id,
+        workspaceId: WORKSPACE_ID,
+        vehicleId: resolvedVehicleId,
+        inicio: clampStr(trip.inicio, 40),
+        fin: clampStr(trip.fin, 40),
+        conductor: clampStr(trip.conductor, 120),
+        odoInicio: Number.isFinite(Number(trip.odoInicio)) ? Number(trip.odoInicio) : 0,
+        odoFin: Number.isFinite(Number(trip.odoFin)) ? Number(trip.odoFin) : 0,
+        km: Number.isFinite(Number(trip.km)) ? Number(trip.km) : 0,
+        motivo: clampStr(trip.motivo, 300),
+        ruta: clampStr(trip.ruta, 300),
+        observaciones: clampStr(trip.observaciones, 2000),
+        updatedAt: serverTimestamp(),
+      },
+    });
+  }
+
+  for (const fill of fleetData?.fuelFills ?? []) {
+    const id = sanitizeDocId(fill.id, 'SH-FUL');
+    const resolvedVehicleId = vehicleIdMap.get(fill.vehicleId) ?? sanitizeDocId(fill.vehicleId, 'SH-VEH');
+    phase2Ops.push({
+      ref: doc(db, 'fuelFills', id),
+      payload: {
+        id,
+        workspaceId: WORKSPACE_ID,
+        vehicleId: resolvedVehicleId,
+        fecha: clampStr(fill.fecha, 40),
+        odometro: Number.isFinite(Number(fill.odometro)) ? Number(fill.odometro) : 0,
+        litros: Number.isFinite(Number(fill.litros)) ? Number(fill.litros) : 0,
+        importe: Number.isFinite(Number(fill.importe)) ? Number(fill.importe) : 0,
+        moneda: fill.moneda === 'USD' ? 'USD' : 'MXN',
+        estacion: clampStr(fill.estacion, 160),
+        ticket: clampStr(fill.ticket, 80),
+        conductor: clampStr(fill.conductor, 120),
+        observaciones: clampStr(fill.observaciones, 2000),
+        updatedAt: serverTimestamp(),
+      },
     });
   }
 
   // Commit in chunks of 400 writes (well below Firestore 500-op batch ceiling)
   const CHUNK_SIZE = 400;
   try {
-    for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    for (let i = 0; i < phase1Ops.length; i += CHUNK_SIZE) {
       const batch = writeBatch(db);
-      for (const item of ops.slice(i, i + CHUNK_SIZE)) {
+      for (const item of phase1Ops.slice(i, i + CHUNK_SIZE)) {
+        batch.set(item.ref, item.payload);
+      }
+      await batch.commit();
+    }
+    for (let i = 0; i < phase2Ops.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      for (const item of phase2Ops.slice(i, i + CHUNK_SIZE)) {
         batch.set(item.ref, item.payload);
       }
       await batch.commit();
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'vessels|requirements');
+    handleFirestoreError(err, OperationType.WRITE, 'vessels|requirements|vehicles|vehicleTrips|fuelFills');
   }
 }
 
@@ -1049,6 +1225,9 @@ export async function saveWorkspaceConfigToFirestore(
     spreadsheetTitle?: string;
     vesselsSheetName?: string;
     requirementsSheetName?: string;
+    vehiclesSheetName?: string;
+    tripsSheetName?: string;
+    fuelSheetName?: string;
     lastSyncAt?: string;
     lastSyncMessage?: string;
   },
@@ -1091,6 +1270,15 @@ export async function saveWorkspaceConfigToFirestore(
     }
     if (sheetsMeta.requirementsSheetName !== undefined) {
       payload.requirementsSheetName = clampStr(sheetsMeta.requirementsSheetName, 120);
+    }
+    if (sheetsMeta.vehiclesSheetName !== undefined) {
+      payload.vehiclesSheetName = clampStr(sheetsMeta.vehiclesSheetName, 120);
+    }
+    if (sheetsMeta.tripsSheetName !== undefined) {
+      payload.tripsSheetName = clampStr(sheetsMeta.tripsSheetName, 120);
+    }
+    if (sheetsMeta.fuelSheetName !== undefined) {
+      payload.fuelSheetName = clampStr(sheetsMeta.fuelSheetName, 120);
     }
     if (sheetsMeta.lastSyncAt !== undefined) {
       payload.lastSyncAt = clampStr(sheetsMeta.lastSyncAt, 40);

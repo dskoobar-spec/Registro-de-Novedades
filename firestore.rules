@@ -82,7 +82,8 @@ service cloud.firestore {
           'charterDescription', 'charterImage', 'husbandryTag', 'husbandryTitle',
           'husbandryDescription', 'husbandryImage', 'financeTag', 'financeTitle',
           'financeDescription', 'footerTagline', 'spreadsheetTitle',
-          'vesselsSheetName', 'requirementsSheetName', 'lastSyncAt',
+          'vesselsSheetName', 'requirementsSheetName', 'vehiclesSheetName',
+          'tripsSheetName', 'fuelSheetName', 'lastSyncAt',
           'lastSyncMessage', 'operationalConfigJson', 'updatedAt'
         ])
         && data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120
@@ -111,6 +112,9 @@ service cloud.firestore {
         && isOptionalString(data, 'spreadsheetTitle', 200)
         && isOptionalString(data, 'vesselsSheetName', 120)
         && isOptionalString(data, 'requirementsSheetName', 120)
+        && isOptionalString(data, 'vehiclesSheetName', 120)
+        && isOptionalString(data, 'tripsSheetName', 120)
+        && isOptionalString(data, 'fuelSheetName', 120)
         && isOptionalString(data, 'lastSyncAt', 40)
         && isOptionalString(data, 'lastSyncMessage', 400)
         && isOptionalString(data, 'operationalConfigJson', 16000)
@@ -663,7 +667,7 @@ service cloud.firestore {
         && isValidVehicleTrip(incoming())
         && incoming().id == existing().id
         && incoming().workspaceId == existing().workspaceId
-        && incoming().vehicleId == existing().vehicleId;
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
       allow delete: if isValidId(tripId) && isAdmin();
     }
 
@@ -681,7 +685,7 @@ service cloud.firestore {
         && isValidFuelFill(incoming())
         && incoming().id == existing().id
         && incoming().workspaceId == existing().workspaceId
-        && incoming().vehicleId == existing().vehicleId;
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
       allow delete: if isValidId(fillId) && isAdmin();
     }
   }

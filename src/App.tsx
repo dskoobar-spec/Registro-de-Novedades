@@ -100,6 +100,9 @@ function sanitizeSheetsConfig(raw?: Partial<SheetsSyncConfig> | null): SheetsSyn
     vesselsSheetName: typeof raw?.vesselsSheetName === 'string' ? raw.vesselsSheetName : '',
     requirementsSheetName:
       typeof raw?.requirementsSheetName === 'string' ? raw.requirementsSheetName : '',
+    vehiclesSheetName: typeof raw?.vehiclesSheetName === 'string' ? raw.vehiclesSheetName : '',
+    tripsSheetName: typeof raw?.tripsSheetName === 'string' ? raw.tripsSheetName : '',
+    fuelSheetName: typeof raw?.fuelSheetName === 'string' ? raw.fuelSheetName : '',
     availableSheets: Array.isArray(raw?.availableSheets) ? raw.availableSheets : [],
     autoSync: raw?.autoSync !== undefined ? Boolean(raw.autoSync) : true,
     lastSyncAt: typeof raw?.lastSyncAt === 'string' ? raw.lastSyncAt : '',
@@ -319,6 +322,9 @@ export default function App() {
             vesselsSheetName: shared.vesselsSheetName || prev.sheetsConfig.vesselsSheetName,
             requirementsSheetName:
               shared.requirementsSheetName || prev.sheetsConfig.requirementsSheetName,
+            vehiclesSheetName: shared.vehiclesSheetName || prev.sheetsConfig.vehiclesSheetName,
+            tripsSheetName: shared.tripsSheetName || prev.sheetsConfig.tripsSheetName,
+            fuelSheetName: shared.fuelSheetName || prev.sheetsConfig.fuelSheetName,
             lastSyncAt: shared.lastSyncAt || prev.sheetsConfig.lastSyncAt,
             lastSyncMessage: shared.lastSyncMessage || prev.sheetsConfig.lastSyncMessage,
           },
@@ -448,6 +454,9 @@ export default function App() {
         spreadsheetUrl?: string;
         vesselsSheetName?: string;
         requirementsSheetName?: string;
+        vehiclesSheetName?: string;
+        tripsSheetName?: string;
+        fuelSheetName?: string;
       },
       explicitToken?: string
     ) => {
@@ -466,23 +475,45 @@ export default function App() {
         const res = await pullFromGoogleSheets(targetUrl || targetId, tokenToUse, {
           vesselsSheetName: override?.vesselsSheetName ?? cfg.vesselsSheetName,
           requirementsSheetName: override?.requirementsSheetName ?? cfg.requirementsSheetName,
+          vehiclesSheetName: override?.vehiclesSheetName ?? cfg.vehiclesSheetName,
+          tripsSheetName: override?.tripsSheetName ?? cfg.tripsSheetName,
+          fuelSheetName: override?.fuelSheetName ?? cfg.fuelSheetName,
         });
         const stamp = formatSyncTimestamp(new Date());
 
         if (res.ok) {
-          const syncMessage = `Sincronizado y publicado en tiempo real: ${res.vessels.length} buques (${res.vesselsSheetName || 'sin pestaña'}) y ${res.requirements.length} requerimientos (${res.requirementsSheetName || 'sin pestaña'}).`;
+          const hasFleetPull =
+            res.vehicles.length > 0 ||
+            res.vehicleTrips.length > 0 ||
+            res.fuelFills.length > 0 ||
+            Boolean(res.fuelSheetName || res.vehiclesSheetName || res.tripsSheetName);
+          const fleetTabs = [res.fuelSheetName, res.tripsSheetName, res.vehiclesSheetName]
+            .filter(Boolean)
+            .join(', ');
+          const fleetSummary = hasFleetPull
+            ? ` · ${res.vehicles.length} vehículos, ${res.vehicleTrips.length} recorridos y ${res.fuelFills.length} recargas${fleetTabs ? ` (${fleetTabs})` : ''}`
+            : '';
+          const syncMessage = `Sincronizado y publicado en tiempo real: ${res.vessels.length} buques (${res.vesselsSheetName || 'sin pestaña'}), ${res.requirements.length} requerimientos (${res.requirementsSheetName || 'sin pestaña'})${fleetSummary}.`;
 
           // Publish all pulled rows into Firestore so all operational users receive them immediately
           await bulkSyncSheetsPullToFirestore(
             res.vessels,
             res.requirements,
-            adminUser?.displayName || 'Administrador'
+            adminUser?.displayName || 'Administrador',
+            {
+              vehicles: res.vehicles,
+              vehicleTrips: res.vehicleTrips,
+              fuelFills: res.fuelFills,
+            }
           );
 
           await saveWorkspaceConfigToFirestore(siteContentRef.current, {
             spreadsheetTitle: res.spreadsheetTitle,
             vesselsSheetName: res.vesselsSheetName,
             requirementsSheetName: res.requirementsSheetName,
+            vehiclesSheetName: res.vehiclesSheetName,
+            tripsSheetName: res.tripsSheetName,
+            fuelSheetName: res.fuelSheetName,
             lastSyncAt: stamp,
             lastSyncMessage: syncMessage,
           });
@@ -497,6 +528,9 @@ export default function App() {
               availableSheets: res.availableSheets,
               vesselsSheetName: res.vesselsSheetName,
               requirementsSheetName: res.requirementsSheetName,
+              vehiclesSheetName: res.vehiclesSheetName,
+              tripsSheetName: res.tripsSheetName,
+              fuelSheetName: res.fuelSheetName,
               lastSyncAt: stamp,
               lastSyncStatus: 'synced',
               lastSyncMessage: syncMessage,
@@ -622,6 +656,9 @@ export default function App() {
         ...prev,
         vessels: fresh.vessels,
         requirements: fresh.requirements,
+        vehicles: fresh.vehicles,
+        vehicleTrips: fresh.vehicleTrips,
+        fuelFills: fresh.fuelFills,
       }));
       setLastLiveRefreshAt(formatShortTime(new Date()));
     } catch (err) {
@@ -1356,7 +1393,13 @@ export default function App() {
             canLogTripsAndFuel={permissions.canLogTripsAndFuel}
             canManageVehicles={isAdminAccount && permissions.canManageVehicles}
             canEditExistingRecords={isAdminAccount && permissions.canEditExistingRecords}
+            isAdminAccount={isAdminAccount}
+            hasSheetsLinked={Boolean(state.sheetsConfig.spreadsheetId)}
+            isSyncingSheets={isSyncingSheets}
+            fuelSheetLabel={state.sheetsConfig.fuelSheetName}
             activeOperatorName={activeOperatorName}
+            onSyncSheets={() => void handleSyncFromSheets()}
+            onOpenSheetsConfig={() => handleOpenAdminStudio('sheets')}
             onSaveVehicle={handleSaveVehicle}
             onSaveTrip={handleSaveTrip}
             onSaveFill={handleSaveFill}
