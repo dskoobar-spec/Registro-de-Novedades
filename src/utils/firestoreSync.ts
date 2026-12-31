@@ -948,14 +948,18 @@ function buildVesselPayload(
 
 export async function saveVesselToFirestore(
   vessel: Vessel,
-  actor: WriteActorContext
+  actor: WriteActorContext,
+  isNew = false
 ): Promise<Vessel> {
   const id = sanitizeDocId(vessel.id, 'VES');
   const path = `vessels/${id}`;
   const ref = doc(db, 'vessels', id);
   try {
-    const existingSnap = await getDoc(ref);
-    const existingCreatedAt = existingSnap.exists() ? existingSnap.data().createdAt : null;
+    let existingCreatedAt: unknown | null = null;
+    if (!isNew) {
+      const existingSnap = await getDoc(ref);
+      existingCreatedAt = existingSnap.exists() ? existingSnap.data().createdAt ?? null : null;
+    }
     const payload = buildVesselPayload(vessel, id, actor, existingCreatedAt);
     await setDoc(ref, payload);
     return {
@@ -1008,14 +1012,18 @@ function buildRequirementPayload(
 
 export async function saveRequirementToFirestore(
   req: Requirement,
-  actor: WriteActorContext
+  actor: WriteActorContext,
+  isNew = false
 ): Promise<Requirement> {
   const id = sanitizeDocId(req.id, 'REQ');
   const path = `requirements/${id}`;
   const ref = doc(db, 'requirements', id);
   try {
-    const existingSnap = await getDoc(ref);
-    const existingCreatedAt = existingSnap.exists() ? existingSnap.data().createdAt : null;
+    let existingCreatedAt: unknown | null = null;
+    if (!isNew) {
+      const existingSnap = await getDoc(ref);
+      existingCreatedAt = existingSnap.exists() ? existingSnap.data().createdAt ?? null : null;
+    }
     const payload = buildRequirementPayload(req, id, actor, existingCreatedAt);
     await setDoc(ref, payload);
     return {

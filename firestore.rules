@@ -489,7 +489,7 @@ service cloud.firestore {
 
     // Real-time maritime vessels (shared operational read; verified Admin or active Operator write)
     match /vessels/{vesselId} {
-      allow get: if isValidId(vesselId) && existing().workspaceId == 'iss_main';
+      allow get: if isValidId(vesselId) && (resource == null || existing().workspaceId == 'iss_main');
       allow list: if existing().workspaceId == 'iss_main';
       allow create: if isValidId(vesselId)
         && isValidVessel(incoming())
@@ -521,7 +521,7 @@ service cloud.firestore {
 
     // Real-time requirements & analyzed emails
     match /requirements/{reqId} {
-      allow get: if isValidId(reqId) && existing().workspaceId == 'iss_main';
+      allow get: if isValidId(reqId) && (resource == null || existing().workspaceId == 'iss_main');
       allow list: if existing().workspaceId == 'iss_main';
       allow create: if isValidId(reqId)
         && isValidRequirement(incoming())
@@ -559,7 +559,7 @@ service cloud.firestore {
 
     // Real-time Shift Handovers (Admin full CRUD; Operators create, append notes, confirm receipt)
     match /shiftHandovers/{handoverId} {
-      allow get: if isValidId(handoverId) && existing().workspaceId == 'iss_main';
+      allow get: if isValidId(handoverId) && (resource == null || existing().workspaceId == 'iss_main');
       allow list: if existing().workspaceId == 'iss_main';
       allow create: if isValidId(handoverId)
         && isValidShiftHandover(incoming())
@@ -587,7 +587,7 @@ service cloud.firestore {
 
     // Real-time Daily Reminders (Admin full CRUD; Operators create and mark open reminders completed)
     match /dailyReminders/{reminderId} {
-      allow get: if isValidId(reminderId) && existing().workspaceId == 'iss_main';
+      allow get: if isValidId(reminderId) && (resource == null || existing().workspaceId == 'iss_main');
       allow list: if existing().workspaceId == 'iss_main';
       allow create: if isValidId(reminderId)
         && isValidDailyReminder(incoming())
@@ -644,7 +644,7 @@ service cloud.firestore {
 
     // Company Fleet Vehicles (Admin manages fleet; operational users read)
     match /vehicles/{vehicleId} {
-      allow get: if isValidId(vehicleId) && existing().workspaceId == 'iss_main';
+      allow get: if isValidId(vehicleId) && (resource == null || existing().workspaceId == 'iss_main');
       allow list: if existing().workspaceId == 'iss_main';
       allow create, update: if isValidId(vehicleId)
         && isAdmin()
@@ -655,7 +655,7 @@ service cloud.firestore {
 
     // Real-time Vehicle Trips
     match /vehicleTrips/{tripId} {
-      allow get: if isValidId(tripId) && existing().workspaceId == 'iss_main';
+      allow get: if isValidId(tripId) && (resource == null || existing().workspaceId == 'iss_main');
       allow list: if existing().workspaceId == 'iss_main';
       allow create: if isValidId(tripId)
         && isValidVehicleTrip(incoming())
@@ -673,7 +673,7 @@ service cloud.firestore {
 
     // Real-time Fuel Fills
     match /fuelFills/{fillId} {
-      allow get: if isValidId(fillId) && existing().workspaceId == 'iss_main';
+      allow get: if isValidId(fillId) && (resource == null || existing().workspaceId == 'iss_main');
       allow list: if existing().workspaceId == 'iss_main';
       allow create: if isValidId(fillId)
         && isValidFuelFill(incoming())

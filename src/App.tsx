@@ -896,7 +896,7 @@ export default function App() {
         : prev.vessels.map((v) => (v.id === taggedVessel.id ? taggedVessel : v)),
     }));
 
-    void saveVesselToFirestore(taggedVessel, actor).catch((err) => {
+    void saveVesselToFirestore(taggedVessel, actor, isNew).catch((err) => {
       console.error('Failed to save vessel to Firestore:', err);
       setSyncErrorNotice('No se pudo guardar el cambio del buque. Verifica tu acceso.');
     });
@@ -992,7 +992,7 @@ export default function App() {
     }));
     onAfter?.();
 
-    void saveRequirementToFirestore(taggedReq, actor).catch((err) => {
+    void saveRequirementToFirestore(taggedReq, actor, isNew).catch((err) => {
       console.error('Failed to save requirement to Firestore:', err);
       setSyncErrorNotice('No se pudo guardar el requerimiento. Verifica tu acceso.');
     });
