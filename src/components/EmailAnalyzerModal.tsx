@@ -178,15 +178,21 @@ export function EmailAnalyzerModal({
       obsParts.push(`Cambios posteriores: ${parsed.cambiosPosteriores.join(' · ')}`);
     }
 
+    const resolvedTipo = (editedTipo ?? parsed.tipo).trim().toUpperCase() || 'INFORMACIÓN';
+    const resolvedBuque = (editedBuque ?? parsed.buque).trim().toUpperCase() || 'POR DEFINIR';
+    const resolvedPuerto = (editedPuerto ?? parsed.puerto).trim() || 'Por confirmar';
+    const resolvedAsunto = (editedAsunto ?? parsed.asunto).trim();
+    const resolvedDetalle = (editedDetalle ?? parsed.requerimiento).trim();
+
     onRegisterRequirement({
       id,
       fecha: parsed.fecha,
       usuario: authorName || 'Analizador de Correo',
-      tipo: (editedTipo ?? parsed.tipo).trim().toUpperCase() || 'INFORMACIÓN',
-      buque: (editedBuque ?? parsed.buque).trim().toUpperCase() || 'POR DEFINIR',
-      puerto: (editedPuerto ?? parsed.puerto).trim() || 'Por confirmar',
-      asunto: (editedAsunto ?? parsed.asunto).trim(),
-      requerimiento: (editedDetalle ?? parsed.requerimiento).trim(),
+      tipo: resolvedTipo,
+      buque: resolvedBuque,
+      puerto: resolvedPuerto,
+      asunto: resolvedAsunto,
+      requerimiento: resolvedDetalle,
       observaciones: obsParts.join('\n'),
       estatus: 'EN PROCESO',
       fechaFin: '',

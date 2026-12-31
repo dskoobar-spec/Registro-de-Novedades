@@ -237,7 +237,6 @@ export function buildTeamsHtmlTable(
         req.estatus === 'FINALIZADO'
           ? `FINALIZADO${req.tiempoRespuesta ? ` (${req.tiempoRespuesta})` : ''}`
           : 'EN PROCESO';
-      const note = getLatestObservation(req.observaciones);
 
       const cells = [
         `<td style="padding:8px 10px;border:1px solid #e8e8ed;font-family:monospace;font-size:12px;white-space:nowrap;">${escapeHtml(req.id)}</td>`,
@@ -250,6 +249,7 @@ export function buildTeamsHtmlTable(
       ];
 
       if (options.includeLatestObservation) {
+        const note = getLatestObservation(req.observaciones);
         cells.push(
           `<td style="padding:8px 10px;border:1px solid #e8e8ed;font-size:12px;color:#6e6e73;">${escapeHtml(note || '—')}</td>`
         );

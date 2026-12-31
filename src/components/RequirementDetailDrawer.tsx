@@ -24,10 +24,12 @@ interface RequirementDetailDrawerProps {
 }
 
 const REQUIREMENT_CATEGORIES = [
-  'CREW CHANGE',
   'SERVICIO',
-  'PDA',
+  'CREW CHANGE',
+  'PROVISIONES',
+  'GARBAGE / BASURA',
   'SPARE PARTS',
+  'PDA',
   'ASISTENCIA MÉDICA',
   'LPA',
   'NOMINACIÓN',
@@ -65,6 +67,7 @@ export function RequirementDetailDrawer({
     setDraft('');
     setSavedFeedback(false);
     setDetailsSavedToast(false);
+
     if (requirement) {
       setEditBuque(requirement.buque || '');
       setEditPuerto(requirement.puerto || '');
@@ -187,7 +190,7 @@ export function RequirementDetailDrawer({
 
           {/* Status & Actions */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#f0f0f3]">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <span
                 className={`inline-flex items-center gap-1.5 text-[13px] font-semibold ${
                   isClosed ? 'text-[#15803d]' : 'text-[#b45309]'

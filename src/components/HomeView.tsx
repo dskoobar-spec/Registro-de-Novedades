@@ -712,7 +712,8 @@ export function HomeView({
                     <div className="mt-5 border-t border-[#e8e8ed] pt-3.5">
                       {latestNote ? (
                         <p className="text-[12px] text-[#6e6e73] truncate">
-                          <span className="font-medium text-[#1d1d1f]">Última nota:</span> {latestNote}
+                          <span className="font-medium text-[#1d1d1f]">Última nota: </span>
+                          {latestNote}
                         </p>
                       ) : (
                         <p className="text-[12px] text-[#86868b]">Sin observaciones registradas aún</p>

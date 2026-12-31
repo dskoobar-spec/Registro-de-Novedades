@@ -17,6 +17,7 @@ import { formatResponseDuration, normalizeRequirementCategory } from '../utils/m
 import {
   computeAverageResponseLabel,
   getLatestObservation,
+  parseObservationEntries,
   summarizeRequirements,
 } from '../utils/requirementsReport.ts';
 import { Modal } from './Modal.tsx';
@@ -103,8 +104,12 @@ export function RequirementsView({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rangedRequirements.filter((r) => {
-      const cat = normalizeRequirementCategory(r.tipo);
-      if (categoryFilter !== 'TODOS' && cat !== categoryFilter) return false;
+      if (
+        categoryFilter !== 'TODOS' &&
+        normalizeRequirementCategory(r.tipo) !== categoryFilter
+      ) {
+        return false;
+      }
       if (statusFilter !== 'TODOS' && r.estatus !== statusFilter) return false;
       if (dateFilter && !r.fecha.startsWith(dateFilter)) return false;
       if (!q) return true;
@@ -540,11 +545,8 @@ export function RequirementsView({
               <tbody className="divide-y divide-[#f0f0f3]">
                 {filtered.map((req) => {
                   const isClosed = req.estatus === 'FINALIZADO';
-                  const obsLines = req.observaciones
-                    .split(/\r?\n/)
-                    .map((l) => l.trim())
-                    .filter(Boolean);
-                  const latestObs = obsLines.length > 0 ? obsLines[obsLines.length - 1] : '';
+                  const latestNote = getLatestObservation(req.observaciones);
+                  const noteCount = parseObservationEntries(req.observaciones).length;
 
                   return (
                     <tr
@@ -611,14 +613,14 @@ export function RequirementsView({
                       </td>
 
                       <td className="px-2.5 py-4 w-[22%]">
-                        {latestObs ? (
+                        {latestNote ? (
                           <>
                             <p className="line-clamp-2 text-[12px] leading-snug text-[#424245]">
-                              {latestObs}
+                              {latestNote}
                             </p>
-                            {obsLines.length > 1 && (
+                            {noteCount > 1 && (
                               <p className="mt-1 tabular-nums text-[11px] text-[#86868b]">
-                                {obsLines.length} notas registradas
+                                {noteCount} notas registradas
                               </p>
                             )}
                           </>
@@ -728,7 +730,8 @@ export function RequirementsView({
                   <p className="min-w-0 truncate text-[12px] text-[#6e6e73]">
                     {latestNote ? (
                       <>
-                        <span className="font-medium text-[#1d1d1f]">Seguimiento:</span> {latestNote}
+                        <span className="font-medium text-[#1d1d1f]">Seguimiento: </span>
+                        {latestNote}
                       </>
                     ) : req.tiempoRespuesta ? (
                       <span className="font-mono-num">Resp: {req.tiempoRespuesta}</span>
@@ -803,7 +806,7 @@ export function RequirementsView({
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Nuevo requerimiento operativo"
-        subtitle="Se registrará en estatus En proceso con fecha y hora actual."
+        subtitle="Se registrará en estatus En proceso con fecha y folio automático."
       >
         <form onSubmit={handleCreateManual} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -816,12 +819,15 @@ export function RequirementsView({
               >
                 <option value="PDA">PDA</option>
                 <option value="CREW CHANGE">CREW CHANGE</option>
+                <option value="PROVISIONES">PROVISIONES</option>
+                <option value="GARBAGE / BASURA">GARBAGE / BASURA</option>
                 <option value="SPARE PARTS">SPARE PARTS</option>
                 <option value="ASISTENCIA MÉDICA">ASISTENCIA MÉDICA</option>
                 <option value="LPA">LPA</option>
                 <option value="NOMINACIÓN">NOMINACIÓN</option>
                 <option value="BUNKERING">BUNKERING</option>
                 <option value="INSPECCIÓN / AUDITORÍA">INSPECCIÓN / AUDITORÍA</option>
+                <option value="SERVICIO">SERVICIO</option>
                 <option value="INFORMACIÓN">INFORMACIÓN</option>
               </select>
             </label>
@@ -839,11 +845,17 @@ export function RequirementsView({
               <input
                 type="text"
                 required
+                list="iss-known-vessels-manual"
                 value={buque}
                 onChange={(e) => setBuque(e.target.value)}
                 placeholder="Ej. MT PIS BALI"
                 className="mt-1 w-full rounded-xl border border-[#d2d2d7] px-3 py-2 text-[13.5px]"
               />
+              <datalist id="iss-known-vessels-manual">
+                {Array.from(new Set(allKnownVessels)).map((v) => (
+                  <option key={v} value={v} />
+                ))}
+              </datalist>
             </label>
             <label className="block">
               <span className="text-[12px] font-medium text-[#6e6e73]">Puerto</span>
@@ -856,6 +868,7 @@ export function RequirementsView({
               />
             </label>
           </div>
+
           <label className="block">
             <span className="text-[12px] font-medium text-[#6e6e73]">Asunto *</span>
             <input

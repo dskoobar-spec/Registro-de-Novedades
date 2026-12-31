@@ -154,14 +154,58 @@ function stripJsonFence(raw: string): string {
     .trim();
 }
 
+function resolveServerGeminiApiKey(): string | null {
+  const candidates = [
+    process.env.GEMINI_API_KEY,
+    process.env.GOOGLE_API_KEY,
+    process.env.API_KEY,
+  ];
+  for (const raw of candidates) {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (
+      trimmed &&
+      trimmed !== 'MY_GEMINI_API_KEY' &&
+      trimmed !== 'YOUR_GEMINI_API_KEY'
+    ) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+function isTransientGeminiError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /\b(429|500|502|503|504|UNAVAILABLE|DEADLINE_EXCEEDED|ETIMEDOUT|ECONNRESET)\b/i.test(msg);
+}
+
+function formatGeminiUpstreamError(err: unknown): Error {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  if (/API_KEY_INVALID|INVALID_ARGUMENT.*API key|API key not valid/i.test(raw)) {
+    return new Error(
+      'La clave GEMINI_API_KEY configurada no es válida. Verifica tu clave en Settings > Secrets y recarga la app.'
+    );
+  }
+  if (/PERMISSION_DENIED|\b403\b/i.test(raw)) {
+    return new Error(
+      'La clave GEMINI_API_KEY no tiene permiso para el modelo de análisis. Verifica tu clave en Settings > Secrets.'
+    );
+  }
+  if (/RESOURCE_EXHAUSTED|\b429\b/i.test(raw)) {
+    return new Error(
+      'Se alcanzó temporalmente el límite de solicitudes de IA. Espera unos segundos e intenta de nuevo, o revisa tu clave en Settings > Secrets.'
+    );
+  }
+  return err instanceof Error ? err : new Error('Error al analizar el correo con IA.');
+}
+
 export async function analyzeEmailWithGemini(
   rawEmail: string,
   knownVessels: string[] = []
 ): Promise<ParsedEmailDraft> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  const apiKey = resolveServerGeminiApiKey();
+  if (!apiKey) {
     throw new Error(
-      'GEMINI_API_KEY no está configurada en el servidor. Configura la clave en el entorno del servidor para usar el análisis profundo con IA.'
+      'GEMINI_API_KEY no está configurada en el servidor. Verifica tu clave de Gemini en Settings > Secrets (o en las variables de entorno del servidor si la publicaste externamente) y vuelve a intentarlo.'
     );
   }
 
@@ -196,17 +240,39 @@ export async function analyzeEmailWithGemini(
 
   const userPrompt = `${fleetHint}CORREO O CADENA DE CORREOS A ANALIZAR:\n"""\n${trimmedEmail}\n"""`;
 
-  const interaction = await ai.interactions.create({
-    model: 'gemini-helium',
-    input: userPrompt,
-    system_instruction: SYSTEM_INSTRUCTION,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: RESPONSE_SCHEMA,
-    },
-    store: false,
-  });
+  let interaction: unknown;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: userPrompt,
+        system_instruction: SYSTEM_INSTRUCTION,
+        generation_config: {
+          thinking_level: 'minimal',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: RESPONSE_SCHEMA,
+        },
+        store: false,
+      });
+      lastError = undefined;
+      break;
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0 && isTransientGeminiError(err)) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        continue;
+      }
+      throw formatGeminiUpstreamError(err);
+    }
+  }
+
+  if (lastError) {
+    throw formatGeminiUpstreamError(lastError);
+  }
 
   const rawJson = stripJsonFence(extractTextFromInteraction(interaction));
   if (!rawJson) {
