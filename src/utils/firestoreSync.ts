@@ -1043,9 +1043,19 @@ export interface SheetsMirrorOptions {
   syncVehicles?: boolean;
   syncTrips?: boolean;
   syncFuel?: boolean;
+  /** When true (automatic background sync), preserve documents with unsent local edits (`pendingSheetsSync: true`) instead of overwriting them from Sheets. */
+  preservePendingLocalEdits?: boolean;
+  /** Indicates which optional columns actually exist in the requirements Google Sheet tab so app-edited fields aren't overwritten by defaults. */
+  requirementsSheetHasColumns?: {
+    buque?: boolean;
+    puerto?: boolean;
+    usuario?: boolean;
+  };
 }
 
 export interface SheetsBulkSyncResult {
+  mergedVessels: Vessel[];
+  mergedRequirements: Requirement[];
   deletedVessels: number;
   deletedRequirements: number;
   deletedVehicles: number;
@@ -1075,8 +1085,12 @@ export async function bulkSyncSheetsPullToFirestore(
   const syncVehicles = mirrorOptions?.syncVehicles ?? Boolean(fleetData?.vehicles?.length);
   const syncTrips = mirrorOptions?.syncTrips ?? Boolean(fleetData?.vehicleTrips?.length);
   const syncFuel = mirrorOptions?.syncFuel ?? Boolean(fleetData?.fuelFills?.length);
+  const preservePendingLocalEdits = Boolean(mirrorOptions?.preservePendingLocalEdits);
+  const reqSheetHasBuque = Boolean(mirrorOptions?.requirementsSheetHasColumns?.buque);
+  const reqSheetHasPuerto = Boolean(mirrorOptions?.requirementsSheetHasColumns?.puerto);
+  const reqSheetHasUsuario = Boolean(mirrorOptions?.requirementsSheetHasColumns?.usuario);
 
-  // Read current docs so we preserve immutable createdAt on existing items AND prune removed rows
+  // Read current docs so we preserve immutable createdAt, app-edited metadata, and prune removed rows
   const [
     existingVesselSnap,
     existingReqSnap,
@@ -1132,12 +1146,14 @@ export async function bulkSyncSheetsPullToFirestore(
   ]);
 
   const existingVesselCreated = new Map<string, unknown>();
+  const existingVesselDocs = new Map<string, Vessel>();
   const existingVesselChecklistByName = new Map<string, VesselChecklistItem[]>();
   const existingVesselIds = new Set<string>();
   existingVesselSnap?.forEach((d) => {
     existingVesselIds.add(d.id);
     const data = d.data();
     existingVesselCreated.set(d.id, data.createdAt);
+    existingVesselDocs.set(d.id, docToVessel(data, d.id));
     const parsed = safeParseJsonArray<VesselChecklistItem>(data.checklistJson);
     const vesselKey = typeof data.buque === 'string' ? data.buque.trim().toUpperCase() : '';
     if (parsed && parsed.length > 0 && vesselKey) {
@@ -1145,18 +1161,25 @@ export async function bulkSyncSheetsPullToFirestore(
     }
   });
 
+  interface ExistingReqInfo {
+    req: Requirement;
+    asuntoKey: string;
+  }
   const existingReqCreated = new Map<string, unknown>();
-  const existingReqMeta = new Map<string, { asunto: string; buque: string; puerto: string }>();
+  const existingReqById = new Map<string, ExistingReqInfo>();
+  const existingReqBySubject = new Map<string, ExistingReqInfo>();
   const existingReqIds = new Set<string>();
   existingReqSnap?.forEach((d) => {
     existingReqIds.add(d.id);
     const data = d.data();
     existingReqCreated.set(d.id, data.createdAt);
-    existingReqMeta.set(d.id, {
-      asunto: typeof data.asunto === 'string' ? data.asunto.trim().toLowerCase() : '',
-      buque: typeof data.buque === 'string' ? data.buque : '',
-      puerto: typeof data.puerto === 'string' ? data.puerto : '',
-    });
+    const parsedReq = docToRequirement(data, d.id);
+    const asuntoKey = parsedReq.asunto.trim().toLowerCase();
+    const info: ExistingReqInfo = { req: parsedReq, asuntoKey };
+    existingReqById.set(d.id, info);
+    if (asuntoKey && !existingReqBySubject.has(asuntoKey)) {
+      existingReqBySubject.set(asuntoKey, info);
+    }
   });
 
   // Phase 1 ops: upsert vessels, requirements, and parent FleetVehicles (vehicles MUST exist in Firestore
@@ -1164,16 +1187,26 @@ export async function bulkSyncSheetsPullToFirestore(
   const phase1Sets: Array<{ ref: ReturnType<typeof doc>; payload: Record<string, unknown> }> = [];
   const keptVesselIds = new Set<string>();
   const keptReqIds = new Set<string>();
+  const mergedVessels: Vessel[] = [];
+  const mergedRequirements: Requirement[] = [];
 
   if (syncVessels) {
     for (const v of vessels) {
       const id = sanitizeDocId(v.id, 'SH-VES');
       keptVesselIds.add(id);
+      const prevVessel = existingVesselDocs.get(id);
+      if (preservePendingLocalEdits && prevVessel?.pendingSheetsSync) {
+        mergedVessels.push(prevVessel);
+        continue;
+      }
       const vesselKey = v.buque.trim().toUpperCase();
       const mergedVessel: Vessel = {
         ...v,
+        id,
+        pendingSheetsSync: false,
         checklist: v.checklist ?? existingVesselChecklistByName.get(vesselKey),
       };
+      mergedVessels.push(mergedVessel);
       phase1Sets.push({
         ref: doc(db, 'vessels', id),
         payload: buildVesselPayload(mergedVessel, id, actor, existingVesselCreated.get(id) ?? null),
@@ -1185,20 +1218,46 @@ export async function bulkSyncSheetsPullToFirestore(
     for (const r of requirements) {
       const id = sanitizeDocId(r.id, 'SH-REQ');
       keptReqIds.add(id);
-      const prevMeta = existingReqMeta.get(id);
-      const sameSubject =
-        Boolean(prevMeta?.asunto) && prevMeta?.asunto === r.asunto.trim().toLowerCase();
+      const prevById = existingReqById.get(id);
+
+      // During silent auto-sync, never clobber an edited requirement waiting to be sent to Sheets
+      if (preservePendingLocalEdits && prevById?.req.pendingSheetsSync) {
+        mergedRequirements.push(prevById.req);
+        continue;
+      }
+
+      const incomingSubjectKey = r.asunto.trim().toLowerCase();
+      // Match same record by ID (if same subject) or by subject fallback (if rows shifted after deletions)
+      const matchedPrev =
+        prevById && prevById.asuntoKey === incomingSubjectKey
+          ? prevById.req
+          : incomingSubjectKey
+            ? existingReqBySubject.get(incomingSubjectKey)?.req
+            : undefined;
+
+      const preserveBuque =
+        !reqSheetHasBuque &&
+        Boolean(matchedPrev?.buque) &&
+        matchedPrev!.buque !== 'Por asignar';
+      const preservePuerto =
+        !reqSheetHasPuerto &&
+        Boolean(matchedPrev?.puerto) &&
+        matchedPrev!.puerto !== 'México' &&
+        matchedPrev!.puerto !== 'Por confirmar';
+      const preserveUsuario =
+        !reqSheetHasUsuario &&
+        Boolean(matchedPrev?.usuario) &&
+        matchedPrev!.usuario !== 'Google Sheets';
+
       const mergedReq: Requirement = {
         ...r,
-        buque:
-          sameSubject && r.buque === 'Por asignar' && prevMeta?.buque && prevMeta.buque !== 'Por asignar'
-            ? prevMeta.buque
-            : r.buque,
-        puerto:
-          sameSubject && r.puerto === 'México' && prevMeta?.puerto && prevMeta.puerto !== 'México'
-            ? prevMeta.puerto
-            : r.puerto,
+        id,
+        pendingSheetsSync: false,
+        buque: preserveBuque ? matchedPrev!.buque : r.buque,
+        puerto: preservePuerto ? matchedPrev!.puerto : r.puerto,
+        usuario: preserveUsuario ? matchedPrev!.usuario : r.usuario,
       };
+      mergedRequirements.push(mergedReq);
       phase1Sets.push({
         ref: doc(db, 'requirements', id),
         payload: buildRequirementPayload(mergedReq, id, actor, existingReqCreated.get(id) ?? null),
@@ -1381,6 +1440,8 @@ export async function bulkSyncSheetsPullToFirestore(
       await batch.commit();
     }
     return {
+      mergedVessels,
+      mergedRequirements,
       deletedVessels,
       deletedRequirements,
       deletedVehicles,

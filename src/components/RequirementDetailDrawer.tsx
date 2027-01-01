@@ -69,7 +69,7 @@ export function RequirementDetailDrawer({
     setDetailsSavedToast(false);
 
     if (requirement) {
-      setEditBuque(requirement.buque || '');
+      setEditBuque(requirement.buque === 'Por asignar' ? '' : requirement.buque || '');
       setEditPuerto(requirement.puerto || '');
       setEditTipo(requirement.tipo || 'OPERACIONES');
       setEditUsuario(requirement.usuario || '');

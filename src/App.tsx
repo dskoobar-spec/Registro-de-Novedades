@@ -224,6 +224,8 @@ export default function App() {
 
   const isSyncingSheetsRef = useRef(false);
   const lastSheetsSyncAtMsRef = useRef(0);
+  const localEditVersionRef = useRef(0);
+  const inFlightLocalWritesRef = useRef(0);
 
   const pendingSheetsWriteRef = useRef(pendingSheetsWrite);
   pendingSheetsWriteRef.current = pendingSheetsWrite;
@@ -498,8 +500,16 @@ export default function App() {
       if (isSyncingSheetsRef.current) return;
 
       const silent = Boolean(options?.silent);
-      if (silent && (pendingSheetsWriteRef.current || isWritingSheetsRef.current)) return;
+      if (
+        silent &&
+        (pendingSheetsWriteRef.current ||
+          isWritingSheetsRef.current ||
+          inFlightLocalWritesRef.current > 0)
+      ) {
+        return;
+      }
 
+      const editVersionAtStart = localEditVersionRef.current;
       const cfg = sheetsConfigRef.current;
       const targetUrl = (override?.spreadsheetUrl ?? cfg.spreadsheetUrl).trim();
       const targetId = extractSpreadsheetId(targetUrl) || cfg.spreadsheetId;
@@ -521,13 +531,18 @@ export default function App() {
         const stamp = formatSyncTimestamp(new Date());
 
         if (res.ok) {
+          // If the user made a local edit while a background sync was in flight, abort so we never overwrite their change
+          if (silent && localEditVersionRef.current !== editVersionAtStart) {
+            return;
+          }
+
           const syncVessels = Boolean(res.vesselsSheetName);
           const syncRequirements = Boolean(res.requirementsSheetName);
           const syncVehicles = Boolean(res.vehiclesSheetName || res.fuelSheetName);
           const syncTrips = Boolean(res.tripsSheetName || res.fuelSheetName);
           const syncFuel = Boolean(res.fuelSheetName);
 
-          // Mirror all pulled rows (including deletions) into Firestore so all users see exact Sheets state
+          // Mirror all pulled rows (including deletions) into Firestore while preserving app-edited metadata & pending edits
           const syncResult = await bulkSyncSheetsPullToFirestore(
             res.vessels,
             res.requirements,
@@ -543,6 +558,8 @@ export default function App() {
               syncVehicles,
               syncTrips,
               syncFuel,
+              preservePendingLocalEdits: silent,
+              requirementsSheetHasColumns: res.requirementsSheetHasColumns,
             }
           );
 
@@ -585,8 +602,8 @@ export default function App() {
 
           setState((prev) => ({
             ...prev,
-            vessels: syncVessels ? res.vessels : prev.vessels,
-            requirements: syncRequirements ? res.requirements : prev.requirements,
+            vessels: syncVessels ? syncResult.mergedVessels : prev.vessels,
+            requirements: syncRequirements ? syncResult.mergedRequirements : prev.requirements,
             vehicles: syncVehicles ? res.vehicles : prev.vehicles,
             vehicleTrips: syncTrips ? res.vehicleTrips : prev.vehicleTrips,
             fuelFills: syncFuel ? res.fuelFills : prev.fuelFills,
@@ -987,6 +1004,9 @@ export default function App() {
   // Real-Time Vessel Save (writes to Firestore immediately so ALL users sync live;
   // Admin can optionally push directly to Sheets with explicit confirmation)
   const handleSaveVesselLive = (vessel: Vessel, isNew: boolean) => {
+    localEditVersionRef.current += 1;
+    lastSheetsSyncAtMsRef.current = Date.now();
+    inFlightLocalWritesRef.current += 1;
     const actor = getWriteActor(true);
     const taggedVessel: Vessel = { ...vessel, pendingSheetsSync: true };
 
@@ -998,10 +1018,14 @@ export default function App() {
         : prev.vessels.map((v) => (v.id === taggedVessel.id ? taggedVessel : v)),
     }));
 
-    void saveVesselToFirestore(taggedVessel, actor, isNew).catch((err) => {
-      console.error('Failed to save vessel to Firestore:', err);
-      setSyncErrorNotice('No se pudo guardar el cambio del buque. Verifica tu acceso.');
-    });
+    void saveVesselToFirestore(taggedVessel, actor, isNew)
+      .catch((err) => {
+        console.error('Failed to save vessel to Firestore:', err);
+        setSyncErrorNotice('No se pudo guardar el cambio del buque. Verifica tu acceso.');
+      })
+      .finally(() => {
+        inFlightLocalWritesRef.current = Math.max(0, inFlightLocalWritesRef.current - 1);
+      });
 
     // Operators NEVER interact with Google Sheets
     if (!isAdminAccount) return;
@@ -1083,6 +1107,9 @@ export default function App() {
 
   // Real-Time Requirement Save (writes to Firestore immediately so ALL users sync live)
   const handleSaveRequirementLive = (req: Requirement, isNew: boolean, onAfter?: () => void) => {
+    localEditVersionRef.current += 1;
+    lastSheetsSyncAtMsRef.current = Date.now();
+    inFlightLocalWritesRef.current += 1;
     const actor = getWriteActor(true);
     const taggedReq: Requirement = { ...req, pendingSheetsSync: true };
 
@@ -1094,10 +1121,14 @@ export default function App() {
     }));
     onAfter?.();
 
-    void saveRequirementToFirestore(taggedReq, actor, isNew).catch((err) => {
-      console.error('Failed to save requirement to Firestore:', err);
-      setSyncErrorNotice('No se pudo guardar el requerimiento. Verifica tu acceso.');
-    });
+    void saveRequirementToFirestore(taggedReq, actor, isNew)
+      .catch((err) => {
+        console.error('Failed to save requirement to Firestore:', err);
+        setSyncErrorNotice('No se pudo guardar el requerimiento. Verifica tu acceso.');
+      })
+      .finally(() => {
+        inFlightLocalWritesRef.current = Math.max(0, inFlightLocalWritesRef.current - 1);
+      });
 
     // Operators NEVER interact with Google Sheets
     if (!isAdminAccount) return;

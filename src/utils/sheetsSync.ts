@@ -36,6 +36,11 @@ export interface SheetsPullSuccess {
   fuelSheetName: string;
   vessels: Vessel[];
   requirements: Requirement[];
+  requirementsSheetHasColumns: {
+    buque: boolean;
+    puerto: boolean;
+    usuario: boolean;
+  };
   vehicles: FleetVehicle[];
   vehicleTrips: VehicleTrip[];
   fuelFills: FuelFill[];
@@ -1714,7 +1719,8 @@ export async function pullFromGoogleSheets(
 
     const vessels = parseVesselsFromSheetValues(vesselValues);
     const knownVesselNames = vessels.map((v) => v.buque);
-    let requirements = parseRequirementsFromSheetValues(initialReqValues, knownVesselNames);
+    let activeReqValues = initialReqValues;
+    let requirements = parseRequirementsFromSheetValues(activeReqValues, knownVesselNames);
 
     // If the selected requirements tab returned 0 rows and another suggested tab exists, auto-probe it
     if (
@@ -1727,9 +1733,19 @@ export async function pullFromGoogleSheets(
       const fallbackReqs = parseRequirementsFromSheetValues(fallbackValues, knownVesselNames);
       if (fallbackReqs.length > 0) {
         requirementsSheetName = meta.suggestedRequirementsSheet;
+        activeReqValues = fallbackValues;
         requirements = fallbackReqs;
       }
     }
+
+    const reqLayout = activeReqValues.length
+      ? detectRequirementSheetLayout(activeReqValues)
+      : null;
+    const requirementsSheetHasColumns = {
+      buque: reqLayout?.columns.buque !== undefined,
+      puerto: reqLayout?.columns.puerto !== undefined,
+      usuario: reqLayout?.columns.usuario !== undefined,
+    };
 
     // Header-based auto-probing if any fleet/fuel tab was not detected by tab name alone
     if (!fuelSheetName || !vehiclesSheetName || !tripsSheetName) {
@@ -1811,6 +1827,7 @@ export async function pullFromGoogleSheets(
       fuelSheetName,
       vessels,
       requirements,
+      requirementsSheetHasColumns,
       vehicles,
       vehicleTrips,
       fuelFills,
