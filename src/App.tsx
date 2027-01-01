@@ -222,6 +222,15 @@ export default function App() {
   const accessTokenRef = useRef(accessToken);
   accessTokenRef.current = accessToken;
 
+  const isSyncingSheetsRef = useRef(false);
+  const lastSheetsSyncAtMsRef = useRef(0);
+
+  const pendingSheetsWriteRef = useRef(pendingSheetsWrite);
+  pendingSheetsWriteRef.current = pendingSheetsWrite;
+
+  const isWritingSheetsRef = useRef(isWritingSheets);
+  isWritingSheetsRef.current = isWritingSheets;
+
   const permissions = useMemo(() => getRolePermissions(currentRole), [currentRole]);
 
   const previewOperator = useMemo(() => {
@@ -471,7 +480,7 @@ export default function App() {
     }
   }, [isAdminAccount]);
 
-  // Direct Pull from Google Sheets API v4 (Admin Only) -> Publishes live to Firestore for ALL Operators
+  // Direct Pull from Google Sheets API v4 (Admin Only) -> Mirrors live to Firestore for ALL Operators
   const handleSyncFromSheets = useCallback(
     async (
       override?: {
@@ -482,18 +491,24 @@ export default function App() {
         tripsSheetName?: string;
         fuelSheetName?: string;
       },
-      explicitToken?: string
+      explicitToken?: string,
+      options?: { silent?: boolean }
     ) => {
       if (!isAdminAccount) return;
+      if (isSyncingSheetsRef.current) return;
+
+      const silent = Boolean(options?.silent);
+      if (silent && (pendingSheetsWriteRef.current || isWritingSheetsRef.current)) return;
 
       const cfg = sheetsConfigRef.current;
       const targetUrl = (override?.spreadsheetUrl ?? cfg.spreadsheetUrl).trim();
       const targetId = extractSpreadsheetId(targetUrl) || cfg.spreadsheetId;
       if (!targetId) return;
 
-      const tokenToUse = explicitToken ?? (await ensureSheetsAccessToken());
+      const tokenToUse = explicitToken ?? (silent ? accessTokenRef.current : await ensureSheetsAccessToken());
       if (!tokenToUse) return;
 
+      isSyncingSheetsRef.current = true;
       setIsSyncingSheets(true);
       try {
         const res = await pullFromGoogleSheets(targetUrl || targetId, tokenToUse, {
@@ -506,6 +521,31 @@ export default function App() {
         const stamp = formatSyncTimestamp(new Date());
 
         if (res.ok) {
+          const syncVessels = Boolean(res.vesselsSheetName);
+          const syncRequirements = Boolean(res.requirementsSheetName);
+          const syncVehicles = Boolean(res.vehiclesSheetName || res.fuelSheetName);
+          const syncTrips = Boolean(res.tripsSheetName || res.fuelSheetName);
+          const syncFuel = Boolean(res.fuelSheetName);
+
+          // Mirror all pulled rows (including deletions) into Firestore so all users see exact Sheets state
+          const syncResult = await bulkSyncSheetsPullToFirestore(
+            res.vessels,
+            res.requirements,
+            adminUser?.displayName || 'Administrador',
+            {
+              vehicles: res.vehicles,
+              vehicleTrips: res.vehicleTrips,
+              fuelFills: res.fuelFills,
+            },
+            {
+              syncVessels,
+              syncRequirements,
+              syncVehicles,
+              syncTrips,
+              syncFuel,
+            }
+          );
+
           const hasFleetPull =
             res.vehicles.length > 0 ||
             res.vehicleTrips.length > 0 ||
@@ -517,19 +557,17 @@ export default function App() {
           const fleetSummary = hasFleetPull
             ? ` · ${res.vehicles.length} vehículos, ${res.vehicleTrips.length} recorridos y ${res.fuelFills.length} recargas${fleetTabs ? ` (${fleetTabs})` : ''}`
             : '';
-          const syncMessage = `Sincronizado y publicado en tiempo real: ${res.vessels.length} buques (${res.vesselsSheetName || 'sin pestaña'}), ${res.requirements.length} requerimientos (${res.requirementsSheetName || 'sin pestaña'})${fleetSummary}.`;
-
-          // Publish all pulled rows into Firestore so all operational users receive them immediately
-          await bulkSyncSheetsPullToFirestore(
-            res.vessels,
-            res.requirements,
-            adminUser?.displayName || 'Administrador',
-            {
-              vehicles: res.vehicles,
-              vehicleTrips: res.vehicleTrips,
-              fuelFills: res.fuelFills,
-            }
-          );
+          const totalDeleted =
+            syncResult.deletedRequirements +
+            syncResult.deletedVessels +
+            syncResult.deletedVehicles +
+            syncResult.deletedTrips +
+            syncResult.deletedFills;
+          const deletedSummary =
+            totalDeleted > 0
+              ? ` · ${totalDeleted} registro${totalDeleted === 1 ? '' : 's'} depurado${totalDeleted === 1 ? '' : 's'}`
+              : '';
+          const syncMessage = `Sincronizado y publicado en tiempo real: ${res.vessels.length} buques (${res.vesselsSheetName || 'sin pestaña'}), ${res.requirements.length} requerimientos (${res.requirementsSheetName || 'sin pestaña'})${fleetSummary}${deletedSummary}.`;
 
           await saveWorkspaceConfigToFirestore(siteContentRef.current, {
             spreadsheetTitle: res.spreadsheetTitle,
@@ -542,8 +580,16 @@ export default function App() {
             lastSyncMessage: syncMessage,
           });
 
+          lastSheetsSyncAtMsRef.current = Date.now();
+          setLastLiveRefreshAt(formatShortTime(new Date()));
+
           setState((prev) => ({
             ...prev,
+            vessels: syncVessels ? res.vessels : prev.vessels,
+            requirements: syncRequirements ? res.requirements : prev.requirements,
+            vehicles: syncVehicles ? res.vehicles : prev.vehicles,
+            vehicleTrips: syncTrips ? res.vehicleTrips : prev.vehicleTrips,
+            fuelFills: syncFuel ? res.fuelFills : prev.fuelFills,
             sheetsConfig: {
               ...prev.sheetsConfig,
               spreadsheetUrl: targetUrl || prev.sheetsConfig.spreadsheetUrl,
@@ -573,7 +619,7 @@ export default function App() {
                 'Tu permiso temporal de Google Sheets expiró. Vuelve a pulsar «Traer de Sheets» para renovarlo.',
             },
           }));
-        } else {
+        } else if (!silent) {
           setState((prev) => ({
             ...prev,
             sheetsConfig: {
@@ -588,21 +634,74 @@ export default function App() {
         }
       } catch (err) {
         console.error('Error publishing Sheets pull to Firestore:', err);
-        setState((prev) => ({
-          ...prev,
-          sheetsConfig: {
-            ...prev.sheetsConfig,
-            lastSyncStatus: 'error',
-            lastSyncMessage:
-              'Se leyó Google Sheets pero no se pudo publicar en la base compartida. Intenta nuevamente.',
-          },
-        }));
+        if (!silent) {
+          setState((prev) => ({
+            ...prev,
+            sheetsConfig: {
+              ...prev.sheetsConfig,
+              lastSyncStatus: 'error',
+              lastSyncMessage:
+                'Se leyó Google Sheets pero no se pudo publicar en la base compartida. Intenta nuevamente.',
+            },
+          }));
+        }
       } finally {
+        isSyncingSheetsRef.current = false;
         setIsSyncingSheets(false);
       }
     },
     [isAdminAccount, ensureSheetsAccessToken, adminUser]
   );
+
+  // Automatic background Google Sheets sync for Admin (on tab focus/return & every 45s while visible)
+  useEffect(() => {
+    if (
+      !isAdminAccount ||
+      !accessToken ||
+      !state.sheetsConfig.autoSync ||
+      !state.sheetsConfig.spreadsheetId
+    ) {
+      return;
+    }
+
+    const AUTO_SYNC_INTERVAL_MS = 45_000;
+    const FOCUS_THROTTLE_MS = 12_000;
+
+    const triggerSilentSync = (minGapMs: number) => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastSheetsSyncAtMsRef.current < minGapMs) return;
+      void handleSyncFromSheets(undefined, undefined, { silent: true });
+    };
+
+    const intervalId = window.setInterval(() => {
+      triggerSilentSync(AUTO_SYNC_INTERVAL_MS - 2000);
+    }, AUTO_SYNC_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerSilentSync(FOCUS_THROTTLE_MS);
+      }
+    };
+
+    const handleWindowFocus = () => {
+      triggerSilentSync(FOCUS_THROTTLE_MS);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
+    };
+  }, [
+    isAdminAccount,
+    accessToken,
+    state.sheetsConfig.autoSync,
+    state.sheetsConfig.spreadsheetId,
+    handleSyncFromSheets,
+  ]);
 
   // Admin Login with Google (with or without Sheets scope)
   const handleAdminGoogleLogin = async (includeSheetsScope = true) => {
@@ -670,11 +769,14 @@ export default function App() {
     setSyncErrorNotice(null);
   };
 
-  // Manual "Actualizar" button for Operators (re-fetches live Firestore snapshot without Google)
+  // Manual "Actualizar" button (Admin pulls fresh Sheets mirror if linked; Operators re-fetch Firestore snapshot)
   const handleRefreshLive = useCallback(async () => {
     setIsRefreshingLive(true);
     setSyncErrorNotice(null);
     try {
+      if (isAdminAccount && sheetsConfigRef.current.spreadsheetId) {
+        await handleSyncFromSheets();
+      }
       const fresh = await refreshOperationalSnapshot();
       setState((prev) => ({
         ...prev,
@@ -691,7 +793,7 @@ export default function App() {
     } finally {
       setIsRefreshingLive(false);
     }
-  }, []);
+  }, [isAdminAccount, handleSyncFromSheets]);
 
   // Admin Push Pending Operational Changes to Google Sheets (always behind SheetsWriteConfirmModal)
   const handlePushPendingToSheets = useCallback(() => {

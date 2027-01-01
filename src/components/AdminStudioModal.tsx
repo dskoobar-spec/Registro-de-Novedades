@@ -1070,7 +1070,7 @@ export function AdminStudioModal({
                   onChange={(e) => setAutoSyncDraft(e.target.checked)}
                   className="h-4 w-4 rounded accent-[#0071e3]"
                 />
-                Importar automáticamente desde Google Sheets cuando el Administrador inicia sesión
+                Sincronizar automáticamente con Google Sheets al iniciar sesión, al volver a la pestaña y en segundo plano cada 45 segundos
               </label>
 
               <div className="flex flex-wrap items-center justify-between gap-3">

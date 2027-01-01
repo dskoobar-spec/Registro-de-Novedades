@@ -44,7 +44,8 @@ import {
 } from './operatorCrypto.ts';
 
 export const WORKSPACE_ID = 'iss_main';
-const COLLECTION_LIMIT = 250;
+const COLLECTION_LIMIT = 500;
+const SYNC_PRUNE_LIMIT = 1000;
 
 export enum OperationType {
   CREATE = 'create',
@@ -1036,6 +1037,22 @@ export async function saveRequirementToFirestore(
   }
 }
 
+export interface SheetsMirrorOptions {
+  syncVessels?: boolean;
+  syncRequirements?: boolean;
+  syncVehicles?: boolean;
+  syncTrips?: boolean;
+  syncFuel?: boolean;
+}
+
+export interface SheetsBulkSyncResult {
+  deletedVessels: number;
+  deletedRequirements: number;
+  deletedVehicles: number;
+  deletedTrips: number;
+  deletedFills: number;
+}
+
 export async function bulkSyncSheetsPullToFirestore(
   vessels: Vessel[],
   requirements: Requirement[],
@@ -1044,184 +1061,332 @@ export async function bulkSyncSheetsPullToFirestore(
     vehicles?: FleetVehicle[];
     vehicleTrips?: VehicleTrip[];
     fuelFills?: FuelFill[];
-  }
-): Promise<void> {
+  },
+  mirrorOptions?: SheetsMirrorOptions
+): Promise<SheetsBulkSyncResult> {
   const actor: WriteActorContext = {
     isAdmin: true,
     updatedBy: adminName || 'Administrador',
     pendingSheetsSync: false,
   };
 
-  // Read current docs once so we preserve immutable createdAt on existing items
-  const [existingVesselSnap, existingReqSnap] = await Promise.all([
-    getDocs(
-      query(
-        collection(db, 'vessels'),
-        where('workspaceId', '==', WORKSPACE_ID),
-        limit(COLLECTION_LIMIT)
-      )
-    ),
-    getDocs(
-      query(
-        collection(db, 'requirements'),
-        where('workspaceId', '==', WORKSPACE_ID),
-        limit(COLLECTION_LIMIT)
-      )
-    ),
+  const syncVessels = mirrorOptions?.syncVessels ?? true;
+  const syncRequirements = mirrorOptions?.syncRequirements ?? true;
+  const syncVehicles = mirrorOptions?.syncVehicles ?? Boolean(fleetData?.vehicles?.length);
+  const syncTrips = mirrorOptions?.syncTrips ?? Boolean(fleetData?.vehicleTrips?.length);
+  const syncFuel = mirrorOptions?.syncFuel ?? Boolean(fleetData?.fuelFills?.length);
+
+  // Read current docs so we preserve immutable createdAt on existing items AND prune removed rows
+  const [
+    existingVesselSnap,
+    existingReqSnap,
+    existingVehicleSnap,
+    existingTripSnap,
+    existingFillSnap,
+  ] = await Promise.all([
+    syncVessels
+      ? getDocs(
+          query(
+            collection(db, 'vessels'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(SYNC_PRUNE_LIMIT)
+          )
+        )
+      : Promise.resolve(null),
+    syncRequirements
+      ? getDocs(
+          query(
+            collection(db, 'requirements'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(SYNC_PRUNE_LIMIT)
+          )
+        )
+      : Promise.resolve(null),
+    syncVehicles
+      ? getDocs(
+          query(
+            collection(db, 'vehicles'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(SYNC_PRUNE_LIMIT)
+          )
+        )
+      : Promise.resolve(null),
+    syncTrips
+      ? getDocs(
+          query(
+            collection(db, 'vehicleTrips'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(SYNC_PRUNE_LIMIT)
+          )
+        )
+      : Promise.resolve(null),
+    syncFuel
+      ? getDocs(
+          query(
+            collection(db, 'fuelFills'),
+            where('workspaceId', '==', WORKSPACE_ID),
+            limit(SYNC_PRUNE_LIMIT)
+          )
+        )
+      : Promise.resolve(null),
   ]);
 
   const existingVesselCreated = new Map<string, unknown>();
-  const existingVesselChecklist = new Map<string, VesselChecklistItem[]>();
-  existingVesselSnap.forEach((d) => {
+  const existingVesselChecklistByName = new Map<string, VesselChecklistItem[]>();
+  const existingVesselIds = new Set<string>();
+  existingVesselSnap?.forEach((d) => {
+    existingVesselIds.add(d.id);
     const data = d.data();
     existingVesselCreated.set(d.id, data.createdAt);
     const parsed = safeParseJsonArray<VesselChecklistItem>(data.checklistJson);
-    if (parsed && parsed.length > 0) {
-      existingVesselChecklist.set(d.id, parsed);
+    const vesselKey = typeof data.buque === 'string' ? data.buque.trim().toUpperCase() : '';
+    if (parsed && parsed.length > 0 && vesselKey) {
+      existingVesselChecklistByName.set(vesselKey, parsed);
     }
   });
 
   const existingReqCreated = new Map<string, unknown>();
-  const existingReqMeta = new Map<string, { buque: string; puerto: string }>();
-  existingReqSnap.forEach((d) => {
+  const existingReqMeta = new Map<string, { asunto: string; buque: string; puerto: string }>();
+  const existingReqIds = new Set<string>();
+  existingReqSnap?.forEach((d) => {
+    existingReqIds.add(d.id);
     const data = d.data();
     existingReqCreated.set(d.id, data.createdAt);
     existingReqMeta.set(d.id, {
+      asunto: typeof data.asunto === 'string' ? data.asunto.trim().toLowerCase() : '',
       buque: typeof data.buque === 'string' ? data.buque : '',
       puerto: typeof data.puerto === 'string' ? data.puerto : '',
     });
   });
 
-  // Phase 1 ops: vessels, requirements, and parent FleetVehicles (vehicles MUST exist in Firestore
+  // Phase 1 ops: upsert vessels, requirements, and parent FleetVehicles (vehicles MUST exist in Firestore
   // before dependent vehicleTrips and fuelFills are committed due to security rule exists() checks).
-  const phase1Ops: Array<{ ref: ReturnType<typeof doc>; payload: Record<string, unknown> }> = [];
+  const phase1Sets: Array<{ ref: ReturnType<typeof doc>; payload: Record<string, unknown> }> = [];
+  const keptVesselIds = new Set<string>();
+  const keptReqIds = new Set<string>();
 
-  for (const v of vessels) {
-    const id = sanitizeDocId(v.id, 'SH-VES');
-    const mergedVessel: Vessel = {
-      ...v,
-      checklist: v.checklist ?? existingVesselChecklist.get(id),
-    };
-    phase1Ops.push({
-      ref: doc(db, 'vessels', id),
-      payload: buildVesselPayload(mergedVessel, id, actor, existingVesselCreated.get(id) ?? null),
-    });
+  if (syncVessels) {
+    for (const v of vessels) {
+      const id = sanitizeDocId(v.id, 'SH-VES');
+      keptVesselIds.add(id);
+      const vesselKey = v.buque.trim().toUpperCase();
+      const mergedVessel: Vessel = {
+        ...v,
+        checklist: v.checklist ?? existingVesselChecklistByName.get(vesselKey),
+      };
+      phase1Sets.push({
+        ref: doc(db, 'vessels', id),
+        payload: buildVesselPayload(mergedVessel, id, actor, existingVesselCreated.get(id) ?? null),
+      });
+    }
   }
 
-  for (const r of requirements) {
-    const id = sanitizeDocId(r.id, 'SH-REQ');
-    const prevMeta = existingReqMeta.get(id);
-    const mergedReq: Requirement = {
-      ...r,
-      buque:
-        r.buque === 'Por asignar' && prevMeta?.buque && prevMeta.buque !== 'Por asignar'
-          ? prevMeta.buque
-          : r.buque,
-      puerto:
-        r.puerto === 'México' && prevMeta?.puerto && prevMeta.puerto !== 'México'
-          ? prevMeta.puerto
-          : r.puerto,
-    };
-    phase1Ops.push({
-      ref: doc(db, 'requirements', id),
-      payload: buildRequirementPayload(mergedReq, id, actor, existingReqCreated.get(id) ?? null),
-    });
+  if (syncRequirements) {
+    for (const r of requirements) {
+      const id = sanitizeDocId(r.id, 'SH-REQ');
+      keptReqIds.add(id);
+      const prevMeta = existingReqMeta.get(id);
+      const sameSubject =
+        Boolean(prevMeta?.asunto) && prevMeta?.asunto === r.asunto.trim().toLowerCase();
+      const mergedReq: Requirement = {
+        ...r,
+        buque:
+          sameSubject && r.buque === 'Por asignar' && prevMeta?.buque && prevMeta.buque !== 'Por asignar'
+            ? prevMeta.buque
+            : r.buque,
+        puerto:
+          sameSubject && r.puerto === 'México' && prevMeta?.puerto && prevMeta.puerto !== 'México'
+            ? prevMeta.puerto
+            : r.puerto,
+      };
+      phase1Sets.push({
+        ref: doc(db, 'requirements', id),
+        payload: buildRequirementPayload(mergedReq, id, actor, existingReqCreated.get(id) ?? null),
+      });
+    }
   }
 
   const vehicleIdMap = new Map<string, string>();
+  const keptVehicleIds = new Set<string>();
   const pulledVehicles = fleetData?.vehicles ?? [];
-  for (const veh of pulledVehicles) {
-    const id = sanitizeDocId(veh.id, 'SH-VEH');
-    vehicleIdMap.set(veh.id, id);
-    const parsedYear = Number(veh.anio);
-    phase1Ops.push({
-      ref: doc(db, 'vehicles', id),
-      payload: {
-        id,
-        workspaceId: WORKSPACE_ID,
-        placas: clampStr(veh.placas, 30),
-        nombre: clampStr(veh.nombre, 120),
-        marca: clampStr(veh.marca, 80),
-        modelo: clampStr(veh.modelo, 80),
-        anio: Number.isFinite(parsedYear) ? parsedYear : new Date().getFullYear(),
-        area: clampStr(veh.area, 120),
-        combustible:
-          veh.combustible === 'Diésel' || veh.combustible === 'Híbrido'
-            ? veh.combustible
-            : 'Gasolina',
-        estado: veh.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO',
-        notas: clampStr(veh.notas, 1000),
-        updatedAt: serverTimestamp(),
-      },
-    });
+  if (syncVehicles) {
+    for (const veh of pulledVehicles) {
+      const id = sanitizeDocId(veh.id, 'SH-VEH');
+      vehicleIdMap.set(veh.id, id);
+      keptVehicleIds.add(id);
+      const parsedYear = Number(veh.anio);
+      phase1Sets.push({
+        ref: doc(db, 'vehicles', id),
+        payload: {
+          id,
+          workspaceId: WORKSPACE_ID,
+          placas: clampStr(veh.placas, 30),
+          nombre: clampStr(veh.nombre, 120),
+          marca: clampStr(veh.marca, 80),
+          modelo: clampStr(veh.modelo, 80),
+          anio: Number.isFinite(parsedYear) ? parsedYear : new Date().getFullYear(),
+          area: clampStr(veh.area, 120),
+          combustible:
+            veh.combustible === 'Diésel' || veh.combustible === 'Híbrido'
+              ? veh.combustible
+              : 'Gasolina',
+          estado: veh.estado === 'INACTIVO' ? 'INACTIVO' : 'ACTIVO',
+          notas: clampStr(veh.notas, 1000),
+          updatedAt: serverTimestamp(),
+        },
+      });
+    }
   }
 
   // Phase 2 ops: dependent vehicleTrips and fuelFills (committed strictly AFTER Phase 1 vehicles)
-  const phase2Ops: Array<{ ref: ReturnType<typeof doc>; payload: Record<string, unknown> }> = [];
+  const phase2Sets: Array<{ ref: ReturnType<typeof doc>; payload: Record<string, unknown> }> = [];
+  const keptTripIds = new Set<string>();
+  const keptFillIds = new Set<string>();
 
-  for (const trip of fleetData?.vehicleTrips ?? []) {
-    const id = sanitizeDocId(trip.id, 'SH-TRP');
-    const resolvedVehicleId = vehicleIdMap.get(trip.vehicleId) ?? sanitizeDocId(trip.vehicleId, 'SH-VEH');
-    phase2Ops.push({
-      ref: doc(db, 'vehicleTrips', id),
-      payload: {
-        id,
-        workspaceId: WORKSPACE_ID,
-        vehicleId: resolvedVehicleId,
-        inicio: clampStr(trip.inicio, 40),
-        fin: clampStr(trip.fin, 40),
-        conductor: clampStr(trip.conductor, 120),
-        odoInicio: Number.isFinite(Number(trip.odoInicio)) ? Number(trip.odoInicio) : 0,
-        odoFin: Number.isFinite(Number(trip.odoFin)) ? Number(trip.odoFin) : 0,
-        km: Number.isFinite(Number(trip.km)) ? Number(trip.km) : 0,
-        motivo: clampStr(trip.motivo, 300),
-        ruta: clampStr(trip.ruta, 300),
-        observaciones: clampStr(trip.observaciones, 2000),
-        updatedAt: serverTimestamp(),
-      },
+  if (syncTrips) {
+    for (const trip of fleetData?.vehicleTrips ?? []) {
+      const id = sanitizeDocId(trip.id, 'SH-TRP');
+      keptTripIds.add(id);
+      const resolvedVehicleId = vehicleIdMap.get(trip.vehicleId) ?? sanitizeDocId(trip.vehicleId, 'SH-VEH');
+      phase2Sets.push({
+        ref: doc(db, 'vehicleTrips', id),
+        payload: {
+          id,
+          workspaceId: WORKSPACE_ID,
+          vehicleId: resolvedVehicleId,
+          inicio: clampStr(trip.inicio, 40),
+          fin: clampStr(trip.fin, 40),
+          conductor: clampStr(trip.conductor, 120),
+          odoInicio: Number.isFinite(Number(trip.odoInicio)) ? Number(trip.odoInicio) : 0,
+          odoFin: Number.isFinite(Number(trip.odoFin)) ? Number(trip.odoFin) : 0,
+          km: Number.isFinite(Number(trip.km)) ? Number(trip.km) : 0,
+          motivo: clampStr(trip.motivo, 300),
+          ruta: clampStr(trip.ruta, 300),
+          observaciones: clampStr(trip.observaciones, 2000),
+          updatedAt: serverTimestamp(),
+        },
+      });
+    }
+  }
+
+  if (syncFuel) {
+    for (const fill of fleetData?.fuelFills ?? []) {
+      const id = sanitizeDocId(fill.id, 'SH-FUL');
+      keptFillIds.add(id);
+      const resolvedVehicleId = vehicleIdMap.get(fill.vehicleId) ?? sanitizeDocId(fill.vehicleId, 'SH-VEH');
+      phase2Sets.push({
+        ref: doc(db, 'fuelFills', id),
+        payload: {
+          id,
+          workspaceId: WORKSPACE_ID,
+          vehicleId: resolvedVehicleId,
+          fecha: clampStr(fill.fecha, 40),
+          odometro: Number.isFinite(Number(fill.odometro)) ? Number(fill.odometro) : 0,
+          litros: Number.isFinite(Number(fill.litros)) ? Number(fill.litros) : 0,
+          importe: Number.isFinite(Number(fill.importe)) ? Number(fill.importe) : 0,
+          moneda: fill.moneda === 'USD' ? 'USD' : 'MXN',
+          estacion: clampStr(fill.estacion, 160),
+          ticket: clampStr(fill.ticket, 80),
+          conductor: clampStr(fill.conductor, 120),
+          observaciones: clampStr(fill.observaciones, 2000),
+          updatedAt: serverTimestamp(),
+        },
+      });
+    }
+  }
+
+  // Compute exact deletions so Firestore strictly mirrors what exists in Google Sheets
+  const phase2Deletes: Array<ReturnType<typeof doc>> = [];
+  const phase3Deletes: Array<ReturnType<typeof doc>> = [];
+  let deletedVessels = 0;
+  let deletedRequirements = 0;
+  let deletedVehicles = 0;
+  let deletedTrips = 0;
+  let deletedFills = 0;
+
+  if (syncVessels) {
+    for (const existingId of existingVesselIds) {
+      if (!keptVesselIds.has(existingId)) {
+        phase2Deletes.push(doc(db, 'vessels', existingId));
+        deletedVessels += 1;
+      }
+    }
+  }
+
+  if (syncRequirements) {
+    for (const existingId of existingReqIds) {
+      if (!keptReqIds.has(existingId)) {
+        phase2Deletes.push(doc(db, 'requirements', existingId));
+        deletedRequirements += 1;
+      }
+    }
+  }
+
+  if (syncTrips && existingTripSnap) {
+    existingTripSnap.forEach((d) => {
+      if (!keptTripIds.has(d.id)) {
+        phase2Deletes.push(doc(db, 'vehicleTrips', d.id));
+        deletedTrips += 1;
+      }
     });
   }
 
-  for (const fill of fleetData?.fuelFills ?? []) {
-    const id = sanitizeDocId(fill.id, 'SH-FUL');
-    const resolvedVehicleId = vehicleIdMap.get(fill.vehicleId) ?? sanitizeDocId(fill.vehicleId, 'SH-VEH');
-    phase2Ops.push({
-      ref: doc(db, 'fuelFills', id),
-      payload: {
-        id,
-        workspaceId: WORKSPACE_ID,
-        vehicleId: resolvedVehicleId,
-        fecha: clampStr(fill.fecha, 40),
-        odometro: Number.isFinite(Number(fill.odometro)) ? Number(fill.odometro) : 0,
-        litros: Number.isFinite(Number(fill.litros)) ? Number(fill.litros) : 0,
-        importe: Number.isFinite(Number(fill.importe)) ? Number(fill.importe) : 0,
-        moneda: fill.moneda === 'USD' ? 'USD' : 'MXN',
-        estacion: clampStr(fill.estacion, 160),
-        ticket: clampStr(fill.ticket, 80),
-        conductor: clampStr(fill.conductor, 120),
-        observaciones: clampStr(fill.observaciones, 2000),
-        updatedAt: serverTimestamp(),
-      },
+  if (syncFuel && existingFillSnap) {
+    existingFillSnap.forEach((d) => {
+      if (!keptFillIds.has(d.id)) {
+        phase2Deletes.push(doc(db, 'fuelFills', d.id));
+        deletedFills += 1;
+      }
+    });
+  }
+
+  if (syncVehicles && existingVehicleSnap) {
+    existingVehicleSnap.forEach((d) => {
+      if (!keptVehicleIds.has(d.id)) {
+        phase3Deletes.push(doc(db, 'vehicles', d.id));
+        deletedVehicles += 1;
+      }
     });
   }
 
   // Commit in chunks of 400 writes (well below Firestore 500-op batch ceiling)
   const CHUNK_SIZE = 400;
   try {
-    for (let i = 0; i < phase1Ops.length; i += CHUNK_SIZE) {
+    for (let i = 0; i < phase1Sets.length; i += CHUNK_SIZE) {
       const batch = writeBatch(db);
-      for (const item of phase1Ops.slice(i, i + CHUNK_SIZE)) {
+      for (const item of phase1Sets.slice(i, i + CHUNK_SIZE)) {
         batch.set(item.ref, item.payload);
       }
       await batch.commit();
     }
-    for (let i = 0; i < phase2Ops.length; i += CHUNK_SIZE) {
+    for (let i = 0; i < phase2Sets.length; i += CHUNK_SIZE) {
       const batch = writeBatch(db);
-      for (const item of phase2Ops.slice(i, i + CHUNK_SIZE)) {
+      for (const item of phase2Sets.slice(i, i + CHUNK_SIZE)) {
         batch.set(item.ref, item.payload);
       }
       await batch.commit();
     }
+    for (let i = 0; i < phase2Deletes.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      for (const ref of phase2Deletes.slice(i, i + CHUNK_SIZE)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+    for (let i = 0; i < phase3Deletes.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      for (const ref of phase3Deletes.slice(i, i + CHUNK_SIZE)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+    return {
+      deletedVessels,
+      deletedRequirements,
+      deletedVehicles,
+      deletedTrips,
+      deletedFills,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'vessels|requirements|vehicles|vehicleTrips|fuelFills');
   }

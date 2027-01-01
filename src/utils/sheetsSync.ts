@@ -1568,6 +1568,7 @@ async function fetchSheetValues(
   const res = await fetch(
     `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${range}?valueRenderOption=FORMATTED_VALUE`,
     {
+      cache: 'no-store',
       headers: { Authorization: `Bearer ${accessToken}` },
     }
   );
@@ -1589,6 +1590,7 @@ export async function fetchSpreadsheetMetadata(
   const res = await fetch(
     `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}?fields=properties.title,sheets.properties(sheetId,title)`,
     {
+      cache: 'no-store',
       headers: { Authorization: `Bearer ${accessToken}` },
     }
   );
